@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"strings"
@@ -26,6 +27,7 @@ func main() {
 	}
 	// 订阅平台下发的消息
 	mqtt.Subscribe()
+	deviceconfig.StartDirect(context.Background())
 	log.Fatal(httpserver.Serve())
 }
 func conf() {
