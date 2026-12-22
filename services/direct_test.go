@@ -42,3 +42,59 @@ func TestDirectRealFC03(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestDirectRejectsRawOverflow(t *testing.T) {
+	base := map[string]interface{}{"FunctionCode": float64(3), "StartingAddress": float64(0), "Quantity": float64(1), "Interval": float64(5), "Endianess": "BIG", "DataType": "uint16", "DataIdentifierListStr": "temperature"}
+	if _, e := parseDirectCommand(base); e != nil {
+		t.Fatal(e)
+	}
+	for key, v := range map[string]float64{"FunctionCode": 259, "StartingAddress": 65536, "Quantity": 65537, "Interval": 0} {
+		old := base[key]
+		base[key] = v
+		if _, e := parseDirectCommand(base); e == nil {
+			t.Fatalf("accepted %s overflow", key)
+		}
+		base[key] = old
+	}
+	base["Quantity"] = float64(1.5)
+	if _, e := parseDirectCommand(base); e == nil {
+		t.Fatal("accepted fraction")
+	}
+}
+
+func TestProjectionRecoversAfterFailure(t *testing.T) {
+	_, previous := directProjectionChange("", "null", io.EOF)
+	if changed, _ := directProjectionChange(previous, "null", nil); !changed {
+		t.Fatal("failed first fetch prevents successful empty snapshot")
+	}
+	_, previous = directProjectionChange("devices", "devices", io.EOF)
+	if changed, _ := directProjectionChange(previous, "devices", nil); !changed {
+		t.Fatal("same devices not restarted after failure")
+	}
+	if changed, _ := directProjectionChange("[]", "[]", nil); changed {
+		t.Fatal("stable snapshot restarts workers")
+	}
+}
+func TestDirectRejectsMalformedMBAP(t *testing.T) {
+	for _, response := range [][]byte{{0, 1, 0, 1, 0, 5}, {0, 1, 0, 0, 0, 2}, {0, 1, 0, 0, 255, 255}} {
+		ln, e := net.Listen("tcp", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		go func() {
+			c, e := ln.Accept()
+			if e != nil {
+				return
+			}
+			defer c.Close()
+			req := make([]byte, 12)
+			io.ReadFull(c, req)
+			c.Write(response)
+		}()
+		_, e = readDirect(context.Background(), httpclient.DirectDevice{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, UnitID: 1}, &tpconfig.CommandRaw{Quantity: 1})
+		ln.Close()
+		if e == nil {
+			t.Fatal("malformed MBAP accepted")
+		}
+	}
+}

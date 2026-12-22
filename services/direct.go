@@ -11,6 +11,7 @@ import (
 	tpconfig "github.com/ThingsPanel/modbus-protocol-plugin/tp_config"
 	"github.com/sirupsen/logrus"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -33,7 +34,8 @@ func StartDirect(ctx context.Context) {
 		for {
 			devices, err := httpclient.DirectDevices()
 			encoded, _ := json.Marshal(devices)
-			if err == nil && string(encoded) == previous {
+			changed, next := directProjectionChange(previous, string(encoded), err)
+			if !changed {
 				select {
 				case <-ctx.Done():
 					return
@@ -41,7 +43,7 @@ func StartDirect(ctx context.Context) {
 					continue
 				}
 			}
-			previous = string(encoded)
+			previous = next
 			if cancel != nil {
 				cancel()
 				cancel = nil
@@ -51,7 +53,7 @@ func StartDirect(ctx context.Context) {
 				child, cancel = context.WithCancel(ctx)
 				for _, d := range devices {
 					for _, m := range d.Template.Commands {
-						raw, e := tpconfig.NewCommandRaw(m)
+						raw, e := parseDirectCommand(m)
 						if e != nil {
 							logrus.Warn(e)
 							continue
@@ -84,7 +86,7 @@ func directWorker(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.
 	if raw.FunctionCode != 3 || raw.Quantity < 1 || raw.Quantity > 125 || uint32(raw.StartingAddress)+uint32(raw.Quantity) > 65536 || d.UnitID < 1 || d.UnitID > 247 || d.Port < 1 || d.Port > 65535 {
 		return
 	}
-	// Only explicit private/loopback IP targets from the authenticated projection.
+	// Only explicit private IP targets from the authenticated projection.
 	allowed := false
 	for _, target := range strings.Split(os.Getenv("MODBUS_DIRECT_ALLOWED_TARGETS"), ",") {
 		if strings.TrimSpace(target) == net.JoinHostPort(d.Host, strconv.Itoa(d.Port)) {
@@ -147,7 +149,7 @@ func readDirect(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.Co
 		return nil, err
 	}
 	n := int(binary.BigEndian.Uint16(h[4:6]))
-	if n < 3 || n > 253 || binary.BigEndian.Uint16(h[:2]) != 1 {
+	if n != 3+int(raw.Quantity)*2 || binary.BigEndian.Uint16(h[2:4]) != 0 || binary.BigEndian.Uint16(h[:2]) != 1 {
 		return nil, fmt.Errorf("invalid MBAP")
 	}
 	body := make([]byte, n)
@@ -162,4 +164,40 @@ func readDirect(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.Co
 		return nil, err
 	}
 	return raw.Serialize(pdu)
+}
+
+func parseDirectCommand(m map[string]interface{}) (*tpconfig.CommandRaw, error) {
+	for key, bounds := range map[string][2]float64{"FunctionCode": {3, 3}, "StartingAddress": {0, 65535}, "Quantity": {1, 125}, "Interval": {1, 86400}} {
+		v, ok := m[key].(float64)
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < bounds[0] || v > bounds[1] {
+			return nil, fmt.Errorf("invalid direct %s", key)
+		}
+	}
+	if m["StartingAddress"].(float64)+m["Quantity"].(float64) > 65536 {
+		return nil, fmt.Errorf("address overflow")
+	}
+	raw, err := tpconfig.NewCommandRaw(m)
+	if err != nil {
+		return nil, err
+	}
+	width := map[string]int{"uint16": 1, "int16": 1, "int32": 2, "uint32": 2, "float32": 2, "float64": 4}[raw.DataType]
+	if width == 0 || len(strings.Split(raw.DataIdetifierListStr, ","))*width > int(raw.Quantity) {
+		return nil, fmt.Errorf("invalid direct type or identifier count")
+	}
+	seen := map[string]bool{}
+	for _, id := range strings.Split(raw.DataIdetifierListStr, ",") {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return nil, fmt.Errorf("empty or duplicate identifier")
+		}
+		seen[id] = true
+	}
+	return raw, nil
+}
+
+func directProjectionChange(previous, current string, err error) (bool, string) {
+	if err != nil {
+		return true, ""
+	}
+	return previous != current, current
 }
