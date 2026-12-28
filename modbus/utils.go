@@ -1,5 +1,7 @@
 package modbus
 
+import "fmt"
+
 // ParseModbusExceptionResponse 解析Modbus异常响应
 // 返回 (isException, exceptionCode, functionCode)
 func ParseModbusExceptionResponse(data []byte, modbusType string) (bool, byte, byte) {
@@ -48,4 +50,44 @@ func crc16(data []byte) uint16 {
 		}
 	}
 	return crc
+}
+
+// validateResponsePDU validates the unit/function identity common to RTU and
+// TCP responses. A matched exception has exactly one exception-code byte.
+// For read functions, the wire byte count must match the requested quantity
+// before the decoder can access the data.
+func validateResponsePDU(resp []byte, unit, function byte, quantity uint16) error {
+	if len(resp) < 3 {
+		return fmt.Errorf("response PDU too short")
+	}
+	if resp[0] != unit {
+		return fmt.Errorf("unit identifier mismatch: expected %d but got %d", unit, resp[0])
+	}
+	if resp[1] == function|0x80 {
+		if len(resp) != 3 {
+			return fmt.Errorf("invalid exception response length: %d", len(resp))
+		}
+		return nil
+	}
+	if resp[1] != function {
+		return fmt.Errorf("function code mismatch: expected 0x%02X but got 0x%02X", function, resp[1])
+	}
+
+	var expectedBytes int
+	switch function {
+	case 0x01, 0x02:
+		expectedBytes = (int(quantity) + 7) / 8
+	case 0x03, 0x04:
+		expectedBytes = int(quantity) * 2
+	default:
+		// Keep non-read response data handling on its existing path.
+		return nil
+	}
+	if expectedBytes < 1 || expectedBytes > 250 {
+		return fmt.Errorf("invalid read quantity: %d", quantity)
+	}
+	if int(resp[2]) != expectedBytes || len(resp) != 3+expectedBytes {
+		return fmt.Errorf("read response data length mismatch: expected %d bytes, byte count %d, actual %d", expectedBytes, resp[2], len(resp)-3)
+	}
+	return nil
 }

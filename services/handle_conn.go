@@ -191,19 +191,19 @@ func sendRTUDataAndProcessResponse(conn net.Conn, data []byte, cmd *modbus.RTUCo
 		return NewModbusError(ErrorTypeTimeout, 0, "Read timeout", nil)
 	}
 
+	// Validate the response before classifying a Modbus exception.
+	respData, err := cmd.ParseAndValidateResponse(buf)
+	if err != nil {
+		ReportException(err, subDevice, data, buf)
+		return err
+	}
+
 	// 检查Modbus异常响应
 	isException, exceptionCode, functionCode := modbus.ParseModbusExceptionResponse(buf, "RTU")
 	if isException {
 		desc := globaldata.GetModbusErrorDesc(exceptionCode)
 		errMsg := fmt.Sprintf("Modbus exception: func=0x%02X, code=0x%02X, %s", functionCode, exceptionCode, desc)
 		err := NewModbusError(ErrorTypeBusiness, exceptionCode, errMsg, nil)
-		ReportException(err, subDevice, data, buf)
-		return err
-	}
-
-	// 解析响应
-	respData, err := cmd.ParseAndValidateResponse(buf)
-	if err != nil {
 		ReportException(err, subDevice, data, buf)
 		return err
 	}
@@ -244,19 +244,19 @@ func sendTCPDataAndProcessResponse(conn net.Conn, data []byte, cmd *modbus.TCPCo
 		return err
 	}
 
+	// Validate the response before classifying a Modbus exception.
+	respData, err := cmd.ParseTCPResponse(buf)
+	if err != nil {
+		ReportException(err, subDevice, data, buf)
+		return err
+	}
+
 	// 检查Modbus异常响应
 	isException, exceptionCode, functionCode := modbus.ParseModbusExceptionResponse(buf, "TCP")
 	if isException {
 		desc := globaldata.GetModbusErrorDesc(exceptionCode)
 		errMsg := fmt.Sprintf("Modbus exception: func=0x%02X, code=0x%02X, %s", functionCode, exceptionCode, desc)
 		err := NewModbusError(ErrorTypeBusiness, exceptionCode, errMsg, nil)
-		ReportException(err, subDevice, data, buf)
-		return err
-	}
-
-	// 解析响应
-	respData, err := cmd.ParseTCPResponse(buf)
-	if err != nil {
 		ReportException(err, subDevice, data, buf)
 		return err
 	}
