@@ -259,7 +259,9 @@ func (c *CommandRaw) Serialize(resp []byte) (map[string]interface{}, error) {
 	}
 
 	data := resp[3:] // 过滤Modbus地址、功能码和字节计数
-	values := make(map[string]interface{})
+	if int(resp[2]) != len(data) {
+		return nil, fmt.Errorf("read response byte count mismatch: declared %d, actual %d", resp[2], len(data))
+	}
 
 	// Choose the right byte order based on the Endianess attribute
 	// 注意：BADC 和 CDAB 仅影响多寄存器数据（int32/uint32/float32/int64/float64）
@@ -275,6 +277,28 @@ func (c *CommandRaw) Serialize(resp []byte) (map[string]interface{}, error) {
 	}
 
 	dataIds := strings.Split(c.DataIdetifierListStr, ",")
+	// Validate the complete configured field layout before accessing any
+	// response bytes. A valid wire length alone does not guarantee that the
+	// configured data type and identifiers fit the requested registers.
+	var width int
+	switch c.DataType {
+	case "int16", "uint16":
+		width = 2
+	case "int32", "uint32", "float32":
+		width = 4
+	case "float64":
+		width = 8
+	case "coil":
+		if len(dataIds) > len(data)*8 || (c.Quantity > 0 && len(dataIds) > int(c.Quantity)) {
+			return nil, fmt.Errorf("configured coil identifiers exceed read response")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported read data type: %s", c.DataType)
+	}
+	if width > 0 && len(dataIds) > len(data)/width {
+		return nil, fmt.Errorf("configured identifiers and %s width exceed read response data", c.DataType)
+	}
+	values := make(map[string]interface{})
 	byteIndex := 0
 	for _, id := range dataIds {
 		var val float64

@@ -16,7 +16,7 @@ type TCPCommand struct {
 	RequestTransactionID uint16 // 请求时使用的TransactionID
 	ProtocolID           uint16 // 协议标识符, typically 0 for Modbus
 	Length               uint16 // 后续的字节数，包括单元标识符和数据
-	MasterCommand        // 嵌入Command结构
+	MasterCommand               // 嵌入Command结构
 }
 
 func NewTCPCommand(slaveAddress byte, functionCode byte, startingAddress uint16, quantity uint16, endianess EndianessType) TCPCommand {
@@ -91,5 +91,9 @@ func (t *TCPCommand) ParseTCPResponse(resp []byte) ([]byte, error) {
 
 	// Keep the unit identifier so CommandRaw.Serialize receives the same
 	// [unit ID, function, byte count, data...] layout used by RTU responses.
-	return resp[MBAPHeaderLength-1:], nil
+	pdu := resp[MBAPHeaderLength-1:]
+	if err := validateResponsePDU(pdu, t.SlaveAddress, t.FunctionCode, t.Quantity); err != nil {
+		return nil, err
+	}
+	return pdu, nil
 }

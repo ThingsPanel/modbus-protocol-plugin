@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/gofrs/uuid"
-	"github.com/sirupsen/logrus"
 )
 
 type RTUCommand struct {
@@ -56,35 +55,27 @@ func (r *RTUCommand) Serialize() ([]byte, error) {
 
 // modbus返回的数据校验并去除CRC校验值
 func (r *RTUCommand) ParseAndValidateResponse(resp []byte) ([]byte, error) {
-	if len(resp) < 3 { // minimal Modbus RTU frame size (1 addr + 1 function + 2 crc)
+	if len(resp) < 5 { // unit + function + at least one data/exception byte + CRC
 		return nil, errors.New("response too short")
 	}
 
-	// 关键验证：响应功能码必须匹配请求功能码（异常响应除外）
-	respFuncCode := resp[1]
-	if respFuncCode&0x80 == 0 && respFuncCode != r.FunctionCode {
-		return nil, fmt.Errorf("function code mismatch: expected 0x%02X but got 0x%02X", r.FunctionCode, respFuncCode)
+	// CRC is transmitted little-endian. Never accept an invalid frame.
+	receivedCRC := binary.LittleEndian.Uint16(resp[len(resp)-2:])
+	pdu := resp[:len(resp)-2]
+	computedCRC := crc16(pdu)
+	if receivedCRC != computedCRC {
+		return nil, fmt.Errorf("CRC mismatch: expected %04X but got %04X", computedCRC, receivedCRC)
+	}
+	if err := validateResponsePDU(pdu, r.SlaveAddress, r.FunctionCode, r.Quantity); err != nil {
+		return nil, err
 	}
 
-	// 长度验证（只对特定功能码）
-	if r.FunctionCode == 0x03 || r.FunctionCode == 0x04 || r.FunctionCode == 0x06 {
+	// Preserve the existing non-read FC06 length check for normal responses.
+	if r.FunctionCode == 0x06 && pdu[1] == r.FunctionCode {
 		expectedLen := int(2*r.Quantity) + 5
 		if len(resp) != expectedLen {
 			return nil, fmt.Errorf("response length mismatch: expected %d but got %d", expectedLen, len(resp))
 		}
 	}
-
-	// CRC 校验值在 Modbus RTU 中始终是小端格式
-	receivedCRC := binary.LittleEndian.Uint16(resp[len(resp)-2:])
-
-	// Compute CRC for the data without CRC
-	computedCRC := crc16(resp[:len(resp)-2])
-
-	// Compare the received CRC with the computed CRC
-	if receivedCRC != computedCRC {
-		logrus.Infof("CRC mismatch: expected %04X but got %04X", computedCRC, receivedCRC)
-		// return nil, fmt.Errorf("CRC mismatch: expected %04X but got %04X", computedCRC, receivedCRC)
-	}
-
-	return resp[:len(resp)-2], nil
+	return pdu, nil
 }

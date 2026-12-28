@@ -6,7 +6,8 @@ import (
 )
 
 func TestParseTCPResponsePreservesUnitIdentifier(t *testing.T) {
-	command := TCPCommand{RequestTransactionID: 0x1234}
+	command := NewTCPCommand(1, 3, 100, 1, BigEndian)
+	command.RequestTransactionID = 0x1234
 	response := []byte{
 		0x12, 0x34, // transaction ID
 		0x00, 0x00, // protocol ID
