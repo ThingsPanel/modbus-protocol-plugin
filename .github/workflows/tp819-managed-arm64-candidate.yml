@@ -1,0 +1,82 @@
+name: TP819 managed Modbus candidate ARM64 archive (test only)
+on:
+  push:
+    branches: [tp819/managed-stock-candidate-arm64]
+permissions:
+  contents: read
+concurrency:
+  group: tp819-managed-modbus-arm64-candidate
+  cancel-in-progress: false
+jobs:
+  build-verify:
+    if: github.repository == 'ThingsPanel/modbus-protocol-plugin' && github.ref == 'refs/heads/tp819/managed-stock-candidate-arm64'
+    # Standard hosted runner, not the account's workstation.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      TP819_PROJECT: ${{ format('tp819-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+      TP819_SOURCE: 2560f280092d5331394ffb235a2736a0e50304d2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exact merged source and native ARM64 source tests
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == ARM64 ]]
+          [[ "$TP819_PROJECT" =~ ^tp819-ci-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          [[ "$(uname -m)" == aarch64 ]]
+          [[ "$(go env GOOS)/$(go env GOARCH)" == linux/arm64 ]]
+          [[ "$(docker info --format '{{.OSType}}/{{.Architecture}}')" =~ ^linux/(aarch64|arm64)$ ]]
+          source="$RUNNER_TEMP/$TP819_PROJECT/driver-source"
+          mkdir -p "$source"
+          git init -q "$source"
+          git -C "$source" fetch --depth=1 https://github.com/ThingsPanel/modbus-protocol-plugin.git "$TP819_SOURCE"
+          git -C "$source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = "$TP819_SOURCE"
+          cd "$source"
+          go test -count=1 ./...
+          go test -race -count=1 ./...
+          # Preserve existing PR validation scope: known baseline direct.go lostcancel only.
+          go vet -lostcancel=false ./...
+          test -z "$(git status --porcelain)"
+      - name: Build managed image on native ARM64 and verify dual-store archive
+        run: |
+          set -euo pipefail
+          umask 077
+          base="$RUNNER_TEMP/$TP819_PROJECT"
+          source="$base/driver-source"
+          out="$base/evidence"
+          mkdir -p "$out"
+          tag="thingspanel/modbus-managed:1.0.3-$TP819_PROJECT-arm64"
+          test "$(git -C "$source" rev-parse HEAD)" = "$TP819_SOURCE"
+          test -z "$(git -C "$source" status --porcelain)"
+          docker build --platform linux/arm64 --tag "$tag" --file "$source/Dockerfile.managed" "$source"
+          docker image inspect "$tag" > "$base/inspect.json"
+          docker save -o "$out/modbus-image-linux-arm64.tar" "$tag"
+          python3 ci/tp819-arm64-candidate/verify_archive.py "$base/inspect.json" "$out/modbus-image-linux-arm64.tar" "$tag" "$out/candidate-image.json"
+          # Prove this exact candidate archive reloads, not just its metadata.
+          expected="$(docker image inspect "$tag" --format '{{.Id}}')"
+          docker image rm "$tag"
+          docker load -i "$out/modbus-image-linux-arm64.tar"
+          [[ "$(docker image inspect "$tag" --format '{{.Id}}')" == "$expected" ]]
+          docker image inspect "$tag" > "$base/reloaded-inspect.json"
+          python3 ci/tp819-arm64-candidate/verify_archive.py "$base/reloaded-inspect.json" "$out/modbus-image-linux-arm64.tar" "$tag" "$base/reloaded-receipt.json"
+          cmp "$out/candidate-image.json" "$base/reloaded-receipt.json"
+          printf '%s\n' 'PASS native Linux ARM64 source tests/race/vet (known baseline lostcancel excluded), managed archive build, OCI/Classic digests and exact Docker reload; NOT platform or real device acceptance, NOT signed/published' | tee "$out/acceptance.txt"
+      - name: Exact verified ARM64 candidate artifact only on success
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modbus-managed-candidate-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/candidate-image.json
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/modbus-image-linux-arm64.tar
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/acceptance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
