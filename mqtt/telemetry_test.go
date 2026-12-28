@@ -60,13 +60,6 @@ func TestTelemetryRouting(t *testing.T) {
 			topic: "devices/telemetry", deviceID: "child-id", values: data,
 		},
 		{
-			name: "control response preserves child telemetry",
-			publish: func() error {
-				return PublishRsponse("weight", 3.9, subDevice.DeviceID)
-			},
-			topic: "devices/telemetry", deviceID: "child-id", values: data,
-		},
-		{
 			name: "gateway telemetry requires platform child address",
 			publish: func() error {
 				return PublishCollectedTelemetry(&api.DeviceConfigResponseData{ID: "gateway-id", DeviceType: "2"}, &api.SubDevice{DeviceID: "child-id"}, data)

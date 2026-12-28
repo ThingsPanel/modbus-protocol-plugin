@@ -129,7 +129,12 @@ func invokeSyntheticControl(t *testing.T, protocol, kind string) (published bool
 				value = 43
 			}
 			if len(resp) > 0 {
-				_, err = srv.Write(resp)
+				n, writeErr := srv.Write(resp)
+				// Strict driver closes after mismatching prefix: partial write
+				// of intentionally invalid response is expected.
+				if writeErr != nil && (kind == "valid" || n == 0) {
+					err = writeErr
+				}
 			}
 			// Empty waits for driver timeout then caller cleanup.
 		}
@@ -165,7 +170,7 @@ func invokeSyntheticControl(t *testing.T, protocol, kind string) (published bool
 	return rec.topic != "", got.value
 }
 
-func TestExactStockWriteUnsafeEvidence(t *testing.T) {
+func TestControlNeverPublishesUnmeasuredRequestedValue(t *testing.T) {
 	for _, protocol := range []string{"MODBUS_RTU", "MODBUS_TCP"} {
 		kinds := []string{"valid", "wrong-unit", "wrong-function", "wrong-address", "wrong-value", "exception"}
 		if protocol == "MODBUS_RTU" {
@@ -176,22 +181,19 @@ func TestExactStockWriteUnsafeEvidence(t *testing.T) {
 		for _, kind := range kinds {
 			t.Run(protocol+"/"+kind, func(t *testing.T) {
 				published, value := invokeSyntheticControl(t, protocol, kind)
+				if published {
+					t.Fatal("requested value was published without readback")
+				}
 				if kind == "valid" {
-					if !published || value != 43 {
-						t.Fatal("baseline not exercised")
+					if value != 43 {
+						t.Fatal("valid fixture did not exercise write")
 					}
 					return
 				}
-				if kind == "exception" {
-					if published || value != 17 {
-						t.Fatal("explicit exception should reject")
-					}
-					return
+				if value != 17 {
+					t.Fatal("malformed fixture changed simulated register")
 				}
-				if !published || value != 17 {
-					t.Fatal("expected to reproduce stock false telemetry; no PASS safety claim")
-				}
-				t.Log("BLOCKER: malformed/absent ACK accepted and requested value published, synthetic register did not change")
+
 			})
 		}
 	}
