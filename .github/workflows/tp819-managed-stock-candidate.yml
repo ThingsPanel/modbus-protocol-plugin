@@ -1,0 +1,73 @@
+name: TP819 managed Modbus candidate stock platform (test only)
+on:
+  push:
+    branches: [tp819/managed-stock-candidate]
+permissions:
+  contents: read
+concurrency:
+  group: tp819-managed-modbus-stock-test
+  cancel-in-progress: false
+jobs:
+  stock:
+    if: github.repository == 'ThingsPanel/modbus-protocol-plugin' && github.ref == 'refs/heads/tp819/managed-stock-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TP819_PROJECT: ${{ format('tp819-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse only verified stock harness and exact managed driver source
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/$TP819_PROJECT"
+          mkdir -p "$home/driver-source" "$home/harness"
+          git init -q "$home/driver-source"
+          expected=2560f280092d5331394ffb235a2736a0e50304d2
+          git -C "$home/driver-source" fetch --depth=1 https://github.com/ThingsPanel/modbus-protocol-plugin.git "$expected"
+          git -C "$home/driver-source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$home/driver-source" rev-parse HEAD)" = "$expected"
+          git init -q "$home/kit-source"
+          prior=e8daa21c685f89d64642932f97a6a435c9ceabf5
+          git -C "$home/kit-source" fetch --depth=1 https://github.com/ThingsPanel/thingspanel-connector-kit.git "$prior"
+          test "$(git -C "$home/kit-source" rev-parse FETCH_HEAD)" = "$prior"
+          # Only source harness scripts, NOT source template or device metadata.
+          git -C "$home/kit-source" archive "$prior" ci/tp819-templates/run.sh ci/tp819-templates/lab_api.py ci/tp819-templates/prepare_stack.py | tar -xf - -C "$home/harness"
+          ci="$home/harness/ci/tp819-templates"
+          python3 ci/tp819-stock-candidate/prepare_harness.py "$ci/run.sh" "$ci/run-candidate.sh" 7908a073986fd0cc798e5fe854c6d2078a2a59429b78c33f9ce04ecca1c83eb4
+          bash -n "$ci/run-candidate.sh"
+          export TP819_NATIVE_HARNESS="$ci"
+          export TP819_DRIVER_SOURCE="$home/driver-source"
+          export TP819_LAB_DIR="$home/stack"
+          export TP819_EVIDENCE="$home/evidence"
+          rc=0
+          sudo env "PATH=$PATH" "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_OS=$RUNNER_OS" "RUNNER_ARCH=$RUNNER_ARCH" "RUNNER_TEMP=$RUNNER_TEMP" "TP819_PROJECT=$TP819_PROJECT" "TP819_LAB_DIR=$TP819_LAB_DIR" "TP819_EVIDENCE=$TP819_EVIDENCE" "TP819_NATIVE_HARNESS=$TP819_NATIVE_HARNESS" "TP819_DRIVER_SOURCE=$TP819_DRIVER_SOURCE" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$PWD" bash "$ci/run-candidate.sh" || rc=$?
+          if sudo test -d "$TP819_EVIDENCE"; then
+            sudo chown "$(id -u):$(id -g)" "$TP819_EVIDENCE"
+            for n in acceptance.txt candidate-image.json modbus-image-linux-amd64.tar; do
+              if sudo test -f "$TP819_EVIDENCE/$n"; then
+                sudo chown "$(id -u):$(id -g)" "$TP819_EVIDENCE/$n"
+              fi
+            done
+          fi
+          exit "$rc"
+      - name: Sanitized stock candidate proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modbus-stock-candidate-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/acceptance.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Exact tested AMD64 archive only after all stock gates pass
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modbus-managed-candidate-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/candidate-image.json
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/modbus-image-linux-amd64.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
