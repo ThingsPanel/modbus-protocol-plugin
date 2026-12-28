@@ -117,132 +117,117 @@ func getNumericValue(value interface{}) (float64, error) {
 	}
 }
 
-// 根据CommandRaw计算写报文的功能码、起始地址、数据
+// GetWriteCommand only encodes an unambiguous raw Modbus control value.
+// A valid encoding is NOT permission to operate a manufacturer register.
 func (c *CommandRaw) GetWriteCommand(key string, value interface{}, index int) (byte, uint16, []byte, error) {
-	var functionCode byte
-	var startingAddress uint16
-	var data []byte
-
-	// 根据c.StartingAddress、index和c.DataType
-	// 计算出写报文的起始地址和数据
-	switch c.DataType {
-	case "int16":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)
-		data = make([]byte, 2)
-		if c.Endianess == "LITTLE" {
-			binary.LittleEndian.PutUint16(data, uint16(val))
-		} else {
-			binary.BigEndian.PutUint16(data, uint16(val))
-		}
-		// 单寄存器数据使用功能码 0x06
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x06
-		}
-	case "uint16":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)
-		data = make([]byte, 2)
-		if c.Endianess == "LITTLE" {
-			binary.LittleEndian.PutUint16(data, uint16(val))
-		} else {
-			binary.BigEndian.PutUint16(data, uint16(val))
-		}
-		// 单寄存器数据使用功能码 0x06
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x06
-		}
-	case "int32":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)*2
-		data = make([]byte, 4)
-		c.encodeUint32WithEndianess(data, uint32(int32(val)))
-		// 多寄存器数据使用功能码 0x10
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x10
-		}
-	case "uint32":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)*2
-		data = make([]byte, 4)
-		c.encodeUint32WithEndianess(data, uint32(val))
-		// 多寄存器数据使用功能码 0x10
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x10
-		}
-	case "int64":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)*4
-		data = make([]byte, 8)
-		c.encodeUint64WithEndianess(data, uint64(int64(val)))
-		// 多寄存器数据使用功能码 0x10
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x10
-		}
-	case "float32":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)*2
-		data = make([]byte, 4)
-		bits := math.Float32bits(float32(val))
-		c.encodeUint32WithEndianess(data, bits)
-		// 多寄存器数据使用功能码 0x10
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x10
-		}
-	case "float64":
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-		startingAddress = c.StartingAddress + uint16(index)*4
-		data = make([]byte, 8)
-		bits := math.Float64bits(val)
-		c.encodeUint64WithEndianess(data, bits)
-		// 多寄存器数据使用功能码 0x10
-		if c.FunctionCode == 0x03 || c.FunctionCode == 0x04 {
-			functionCode = 0x10
-		}
-	case "coil":
-		startingAddress = c.StartingAddress + uint16(index)
-
-		val, err := getNumericValue(value)
-		if err != nil {
-			return functionCode, startingAddress, data, err
-		}
-
-		if val == 1.0 {
-			data = []byte{0xFF, 0x00}
-		} else if val == 0.0 {
-			data = []byte{0x00, 0x00}
-		} else {
-			// 返回无效值错误或其他错误处理逻辑
-			return functionCode, startingAddress, data, fmt.Errorf("invalid coil value: %f", val)
-		}
-		// 线圈使用功能码 0x05
-		if c.FunctionCode == 0x01 || c.FunctionCode == 0x02 {
-			functionCode = 0x05
+	reject := func(message string) (byte, uint16, []byte, error) { return 0, 0, nil, fmt.Errorf("%s", message) }
+	ids := strings.Split(c.DataIdetifierListStr, ",")
+	if index < 0 || index >= len(ids) || key == "" || strings.TrimSpace(ids[index]) != key {
+		return reject("invalid write identifier or index")
+	}
+	for i, id := range ids {
+		if i != index && strings.TrimSpace(id) == key {
+			return reject("duplicate write identifier")
 		}
 	}
-	return functionCode, startingAddress, data, nil
-
+	switch c.Endianess {
+	case "BIG", "LITTLE", "BADC", "CDAB":
+	default:
+		return reject("unknown write byte order")
+	}
+	// No documented inverse model transform exists. Do not silently write
+	// displayed engineering values directly into scaled raw registers.
+	if c.EquationListStr != "" {
+		return reject("write requires explicit inverse engineering-value mapping")
+	}
+	width := 1
+	switch c.DataType {
+	case "coil":
+		if c.FunctionCode != 1 {
+			return reject("coil write requires holding coil function")
+		}
+	case "int16", "uint16":
+		if c.FunctionCode != 3 {
+			return reject("register write requires holding register function")
+		}
+	case "int32", "uint32", "float32":
+		if c.FunctionCode != 3 {
+			return reject("register write requires holding register function")
+		}
+		width = 2
+	case "float64":
+		if c.FunctionCode != 3 {
+			return reject("register write requires holding register function")
+		}
+		width = 4
+	default:
+		return reject("write type has no supported measured readback")
+	}
+	if int(c.Quantity) < width || len(ids) > int(c.Quantity)/width || index > (int(c.Quantity)-width)/width {
+		return reject("write index exceeds configured quantity")
+	}
+	offset := index * width
+	address := int(c.StartingAddress) + offset
+	if address+width > 65536 {
+		return reject("write address/width exceeds Modbus address space")
+	}
+	val, err := getNumericValue(value)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+		return reject("invalid finite numeric write value")
+	}
+	if c.DataType == "coil" {
+		if val == 0 {
+			return 5, uint16(address), []byte{0, 0}, nil
+		}
+		if val == 1 {
+			return 5, uint16(address), []byte{0xff, 0}, nil
+		}
+		return reject("coil requires numeric 0 or 1")
+	}
+	data := make([]byte, width*2)
+	functionCode := byte(6)
+	if width > 1 {
+		functionCode = 16
+	}
+	var word uint16
+	switch c.DataType {
+	case "int16":
+		if math.Trunc(val) != val || val < math.MinInt16 || val > math.MaxInt16 {
+			return reject("signed 16-bit write overflow or noninteger")
+		}
+		word = uint16(int16(val))
+	case "uint16":
+		if math.Trunc(val) != val || val < 0 || val > math.MaxUint16 {
+			return reject("unsigned 16-bit write overflow or noninteger")
+		}
+		word = uint16(val)
+	case "int32":
+		if math.Trunc(val) != val || val < math.MinInt32 || val > math.MaxInt32 {
+			return reject("signed 32-bit write overflow or noninteger")
+		}
+		c.encodeUint32WithEndianess(data, uint32(int32(val)))
+	case "uint32":
+		if math.Trunc(val) != val || val < 0 || val > math.MaxUint32 {
+			return reject("unsigned 32-bit write overflow or noninteger")
+		}
+		c.encodeUint32WithEndianess(data, uint32(val))
+	case "float32":
+		narrowed := float32(val)
+		if math.IsInf(float64(narrowed), 0) || (val != 0 && narrowed == 0) {
+			return reject("float32 write overflow or underflow")
+		}
+		c.encodeUint32WithEndianess(data, math.Float32bits(narrowed))
+	case "float64":
+		c.encodeUint64WithEndianess(data, math.Float64bits(val))
+	}
+	if width == 1 {
+		if c.Endianess == "LITTLE" {
+			binary.LittleEndian.PutUint16(data, word)
+		} else {
+			binary.BigEndian.PutUint16(data, word)
+		}
+	}
+	return functionCode, uint16(address), data, nil
 }
 
 // 将modbus返回的数据序列化为json报文

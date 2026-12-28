@@ -103,6 +103,18 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 	}
 	// 首先遍历dataMap
 	for key, value := range payloadMap {
+		matches := 0
+		for _, raw := range subDeviceFormConfig.CommandRawList {
+			for _, configured := range strings.Split(raw.DataIdetifierListStr, ",") {
+				if strings.TrimSpace(configured) == key {
+					matches++
+				}
+			}
+		}
+		if matches != 1 {
+			logrus.Warn("refusing ambiguous or unknown Modbus control mapping")
+			continue
+		}
 		// 遍历配置项
 		for _, commandRaw := range subDeviceFormConfig.CommandRawList {
 			// 遍历配置项的key
