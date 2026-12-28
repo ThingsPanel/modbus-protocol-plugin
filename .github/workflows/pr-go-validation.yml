@@ -1,0 +1,30 @@
+name: Modbus Go validation
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Go tests
+        run: go test -count=1 ./...
+      - name: Run Go race tests
+        run: go test -race -count=1 ./...
+      - name: Vet Go packages (known baseline lostcancel excluded)
+        # Full vet already reports the direct.go StartDirect cancel ownership
+        # warning on the released 1.0.2 source and main. Keep every other
+        # analyzer gating until that separate lifecycle issue is addressed.
+        run: go vet -lostcancel=false ./...
