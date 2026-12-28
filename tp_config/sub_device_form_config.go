@@ -13,6 +13,16 @@ type SubDeviceFormConfig struct {
 }
 
 func NewSubDeviceFormConfig(formConfigMap map[string]interface{}, subDeviceAddr string) (*SubDeviceFormConfig, error) {
+	return newSubDeviceFormConfig(formConfigMap, subDeviceAddr, false)
+}
+
+// NewControlSubDeviceFormConfig requires the entire layout to parse before
+// selecting any target. A malformed row must not hide an ambiguous mapping.
+func NewControlSubDeviceFormConfig(formConfigMap map[string]interface{}, subDeviceAddr string) (*SubDeviceFormConfig, error) {
+	return newSubDeviceFormConfig(formConfigMap, subDeviceAddr, true)
+}
+
+func newSubDeviceFormConfig(formConfigMap map[string]interface{}, subDeviceAddr string, control bool) (*SubDeviceFormConfig, error) {
 	// SlaveID
 	var slaveIDFloat float64
 	slaveIDInterface, exists := formConfigMap["SlaveID"]
@@ -42,6 +52,12 @@ func NewSubDeviceFormConfig(formConfigMap map[string]interface{}, subDeviceAddr 
 		}
 	}
 
+	// Preserve explicit legacy station 254 and direct TCP unit 255 for
+	// monitoring only; neither is admitted for a write by this connector.
+	if !integerInRange(slaveIDFloat, 1, 247) && (control || (slaveIDFloat != 254 && slaveIDFloat != 255)) {
+		return nil, fmt.Errorf("invalid Modbus slave ID")
+	}
+
 	// CommandRawList
 	commandRawListInterface, ok := formConfigMap["CommandRawList"].([]interface{})
 	if !ok {
@@ -57,9 +73,21 @@ func NewSubDeviceFormConfig(formConfigMap map[string]interface{}, subDeviceAddr 
 			return nil, fmt.Errorf("命令项格式无效")
 		}
 
+		if control {
+			for _, key := range []string{"EquationListStr", "DecimalPlacesListStr"} {
+				if value, present := commandRawMap[key]; present {
+					if _, ok := value.(string); !ok {
+						return nil, fmt.Errorf("invalid control mapping field %s", key)
+					}
+				}
+			}
+		}
 		commandRaw, err := NewCommandRaw(commandRawMap)
 		if err != nil {
 			logrus.Error("创建命令对象失败:", err)
+			if control {
+				return nil, err
+			}
 			continue
 		}
 		commandRawList = append(commandRawList, commandRaw)

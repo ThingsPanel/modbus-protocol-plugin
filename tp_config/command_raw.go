@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Knetic/govaluate"
 	globaldata "github.com/ThingsPanel/modbus-protocol-plugin/global_data"
@@ -74,7 +75,20 @@ func NewCommandRaw(commandRawMap map[string]interface{}) (*CommandRaw, error) {
 		decimalPlacesListStr = ""
 		logrus.Warn("decimalPlacesListStr is either missing or of incorrect type, set to empty string")
 	}
-	// ... repeat the same for other fields ...
+	// Reject unsafe narrowing before converting JSON numbers to wire integers.
+	if !integerInRange(functionCode, 1, 4) {
+		return nil, fmt.Errorf("invalid read function code")
+	}
+	maxQuantity := float64(125)
+	if functionCode == 1 || functionCode == 2 {
+		maxQuantity = 2000
+	}
+	if !integerInRange(startingAddress, 0, 65535) || !integerInRange(quantity, 1, maxQuantity) || startingAddress+quantity > 65536 {
+		return nil, fmt.Errorf("invalid read address or quantity")
+	}
+	if !integerInRange(interval, 1, float64(math.MaxInt64/int64(time.Second))) {
+		return nil, fmt.Errorf("invalid read interval")
+	}
 
 	return &CommandRaw{
 		FunctionCode:         byte(functionCode),
@@ -87,6 +101,10 @@ func NewCommandRaw(commandRawMap map[string]interface{}) (*CommandRaw, error) {
 		EquationListStr:      equationListStr,
 		DecimalPlacesListStr: decimalPlacesListStr,
 	}, nil
+}
+
+func integerInRange(v, min, max float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && math.Trunc(v) == v && v >= min && v <= max
 }
 
 // getNumericValue 检查值是否为数字类型，如果是则转换为 float64，否则返回错误
@@ -162,6 +180,13 @@ func (c *CommandRaw) GetWriteCommand(key string, value interface{}, index int) (
 		width = 4
 	default:
 		return reject("write type has no supported measured readback")
+	}
+	maxQuantity := 125
+	if c.FunctionCode == 1 {
+		maxQuantity = 2000
+	}
+	if int(c.Quantity) > maxQuantity || int(c.StartingAddress)+int(c.Quantity) > 65536 {
+		return reject("configured read address or quantity exceeds Modbus bounds")
 	}
 	if int(c.Quantity) < width || len(ids) > int(c.Quantity)/width || index > (int(c.Quantity)-width)/width {
 		return reject("write index exceeds configured quantity")
