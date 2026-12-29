@@ -97,18 +97,34 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 		subDevice = m.(*api.SubDevice)
 	}
 	// 获取设备配置
-	subDeviceFormConfig, err := tpconfig.NewSubDeviceFormConfig(subDevice.ProtocolConfigTemplate, subDevice.SubDeviceAddr)
+	subDeviceFormConfig, err := tpconfig.NewControlSubDeviceFormConfig(subDevice.ProtocolConfigTemplate, subDevice.SubDeviceAddr)
 	if err != nil {
 		return
 	}
 	// 首先遍历dataMap
 	for key, value := range payloadMap {
+		matches := 0
+		for _, raw := range subDeviceFormConfig.CommandRawList {
+			for _, configured := range strings.Split(raw.DataIdetifierListStr, ",") {
+				if strings.TrimSpace(configured) == key {
+					matches++
+				}
+			}
+		}
+		if matches != 1 {
+			logrus.Warn("refusing ambiguous or unknown Modbus control mapping")
+			continue
+		}
 		// 遍历配置项
 		for _, commandRaw := range subDeviceFormConfig.CommandRawList {
 			// 遍历配置项的key
 			for i, configKey := range strings.Split(commandRaw.DataIdetifierListStr, ",") {
 				if key == strings.TrimSpace(configKey) {
 					// 根据配置项的数据类型，将value转为对应的数据类型
+					if commandRaw.FunctionCode != 0x01 && commandRaw.FunctionCode != 0x03 {
+						logrus.Warn("refusing control of read-only or unrecognised Modbus object type")
+						continue
+					}
 					functionCode, startAddress, data, err := commandRaw.GetWriteCommand(key, value, i)
 					if err != nil {
 						logrus.Info(err)
@@ -136,23 +152,8 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 							logrus.Info(err)
 							return
 						}
-						// 返回一次
-						logrus.Info("控制成功，通知设备")
-						err = PublishRsponse(key, value, subDevice.DeviceID)
-						if err != nil {
-							logrus.Info(err)
-						}
-						// 写完后需要再读一次
-						// RTUCommand = modbus.NewRTUCommand(subDeviceFormConfig.SlaveID, commandRaw.FunctionCode, commandRaw.StartingAddress, commandRaw.Quantity, modbus.EndianessType(commandRaw.Endianess))
-						// regPkg, isTrue := globaldata.GetRegPkgByToken(gateWayConfigMap.Voucher)
-						// if isTrue {
-						// 	time.Sleep(2000 * time.Millisecond)
-						// 	logrus.Debug("控制后再读一次")
-						// 	//等待500毫秒
-						// 	HandleRTUCommand(&RTUCommand, commandRaw, regPkg, subDevice, gateWayConfigMap.ID)
-						// }
+						logrus.Info("Modbus write protocol ACK validated; awaiting measured polling telemetry")
 
-						// 反序列化数据
 					} else if gateWayConfigMap.ProtocolType == "MODBUS_TCP" {
 						// 创建TCPCommand
 						// 根据数据长度计算寄存器数量（每个寄存器2字节）
@@ -169,12 +170,7 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 							logrus.Info(err)
 							return
 						}
-						// 返回一次
-						logrus.Info("控制成功，通知设备")
-						err = PublishRsponse(key, value, subDevice.DeviceID)
-						if err != nil {
-							logrus.Info(err)
-						}
+						logrus.Info("Modbus write protocol ACK validated; awaiting measured polling telemetry")
 					}
 				}
 			}
@@ -184,65 +180,38 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 }
 
 // 处理设备连接
-func handleDeviceConnection(deviceID string, sendData []byte, voucher string, protocolType string) error {
+func handleDeviceConnection(deviceID string, sendData []byte, _ string, protocolType string) error {
+	ack, err := parseWriteRequest(protocolType, sendData)
+	if err != nil {
+		return err
+	}
 	lock := globaldata.DeviceLock(deviceID)
 	lock.Lock()
 	defer lock.Unlock()
-	// 获取连接
 	c, exists := globaldata.DeviceConnectionMap.Load(deviceID)
 	if !exists {
 		return fmt.Errorf("网关没有连接")
 	}
 	conn := *c.(*net.Conn)
-
-	// 设置写超时时间
-	err := conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	if err != nil {
-		logrus.Info("SetWriteDeadline() failed, err: ", err)
+	// Once a write may have reached the wire, a broken exchange has an
+	// uncertain outcome. Close rather than reuse a potentially desynchronised
+	// connection; never automatically retry the write or publish a value.
+	if err = conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		_ = conn.Close()
 		return err
 	}
-	regPkg, _ := globaldata.GetRegPkgByToken(voucher)
-	logrus.Debug("控制设备请求：", sendData)
-	_, err = conn.Write(sendData)
-	if err != nil {
-		return fmt.Errorf("写入失败: %v", err)
+	n, err := conn.Write(sendData)
+	if err != nil || n != len(sendData) {
+		_ = conn.Close()
+		return fmt.Errorf("incomplete Modbus write: %v", err)
 	}
-
-	// 读取数据
-	// 设置读取超时时间
-	err = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	if err != nil {
-		logrus.Info("SetReadDeadline() failed, err: ", err)
+	if err = conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		_ = conn.Close()
 		return err
 	}
-	var buf []byte
-	if protocolType == "MODBUS_RTU" {
-		buf, err = ReadModbusRTUResponse(conn, regPkg)
-	} else if protocolType == "MODBUS_TCP" {
-		buf, err = ReadModbusTCPResponse(conn, regPkg)
+	if err = ack.read(conn); err != nil {
+		_ = conn.Close()
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("读取失败: %v", err)
-	}
-
-	// 检查是否是Modbus异常响应
-	modbusType := "RTU"
-	if protocolType == "MODBUS_TCP" {
-		modbusType = "TCP"
-	}
-	isException, exceptionCode, functionCode := modbus.ParseModbusExceptionResponse(buf, modbusType)
-	if isException {
-		desc := globaldata.GetModbusErrorDesc(exceptionCode)
-		errMsg := fmt.Sprintf("Modbus异常响应: function_code=0x%02X, exception_code=0x%02X, %s", functionCode, exceptionCode, desc)
-		logrus.WithField("device_id", deviceID).Warn("控制设备失败: ", errMsg)
-		return fmt.Errorf("控制失败: %s", errMsg)
-	}
-
-	logrus.Debug("控制设备响应：", buf)
 	return nil
-}
-
-// 根据key、value组装发送
-func PublishRsponse(key string, value interface{}, subDeviceID string) error {
-	return PublishDeviceTelemetry(subDeviceID, map[string]interface{}{key: value})
 }
