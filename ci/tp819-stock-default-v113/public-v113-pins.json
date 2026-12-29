@@ -1,7 +1,7 @@
 {
-  "state": "HOLD",
-  "release_id": null,
-  "catalog_sha256": null,
-  "signature_sha256": null,
-  "default_main": null
+  "state": "VERIFIED_PUBLIC_DEFAULT",
+  "release_id": 501755422,
+  "catalog_sha256": "d37fea801faadf9821c5e1ece01fd5e17dff57f3f9e7294416e00ba1e2cf121d",
+  "signature_sha256": "73ca5f76b4668a70d93cad7e7b693e9396c283c656302cb7b53e4f1964e2054f",
+  "default_main": "89d566ce1d0b311378aef88dd536bbc34f2dd3a4"
 }
