@@ -1,7 +1,6 @@
 package mqtt
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -83,12 +82,6 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 	logrus.Info("Received message: ", string(msg.Payload()))
 	// 解析主题获取deviceID（plugin/modbus/devices/telemetry/control/# #为subDeviceID）
 	subDeviceID := msg.Topic()[strings.LastIndex(msg.Topic(), "/")+1:]
-	// 解析payload的json报文
-	payloadMap := make(map[string]interface{})
-	if err := json.Unmarshal(msg.Payload(), &payloadMap); err != nil {
-		logrus.Info(err)
-		return
-	}
 	var subDevice *api.SubDevice
 	if m, exists := globaldata.SubDeviceConfigMap.Load(subDeviceID); !exists {
 		logrus.Info("子设备ID缓存中不存在")
@@ -99,6 +92,11 @@ func messageHandler(client MQTT.Client, msg MQTT.Message) {
 	// 获取设备配置
 	subDeviceFormConfig, err := tpconfig.NewControlSubDeviceFormConfig(subDevice.ProtocolConfigTemplate, subDevice.SubDeviceAddr)
 	if err != nil {
+		return
+	}
+	payloadMap, err := decodeControlPayload(msg, subDevice, subDeviceFormConfig, viper.GetBool("thingspanel.managed"))
+	if err != nil {
+		logrus.Warn("refusing malformed or mismatched Modbus control payload")
 		return
 	}
 	// 首先遍历dataMap
