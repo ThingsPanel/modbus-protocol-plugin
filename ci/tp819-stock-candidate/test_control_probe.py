@@ -1,5 +1,5 @@
 """Offline unit contracts; never connect to actual network or stock API."""
-import socket,struct,unittest,types
+import contextlib,io,json,pathlib,re,socket,struct,subprocess,unittest,types,uuid
 from unittest.mock import Mock,patch
 import control_probe as p
 
@@ -92,6 +92,71 @@ class TestFixture(unittest.TestCase):
         b=types.SimpleNamespace(history=Mock(return_value=[{'value':17},{'value':43}]),telemetry=Mock(return_value={'ts':11,'value':17}),eq=lambda a,c:a==c)
         with self.assertRaises(AssertionError):p.values_only(b,'tenant','id',0,[17])
         self.assertEqual(len(p.values_only(b,'tenant','id',0,[17,43])[0]),2)
+    def test_all_17_stock_device_number_and_payload_bounds(self):
+        ids=set();self.assertEqual(len(p.CASES),17)
+        for c in p.CASES:
+            calls=[];reports=[]
+            def create(path,tenant,name,body):
+                calls.append((path,name,body))
+                return str(uuid.uuid5(uuid.NAMESPACE_DNS,name))
+            b=types.SimpleNamespace(create=create,api=Mock(),report=lambda a,z:reports.append((a,z)),os=types.SimpleNamespace(getcwd=lambda:'/fixture'))
+            with patch.object(p.subprocess,'run') as sync:
+                voucher,did,cleanup=p.make_binding(b,'fake-fixture-tenant',c)
+                sync.assert_called_once()
+            t='TP819-RAW-CONTROL-'+c.proto+'-'+c.name
+            self.assertEqual([x[0] for x in calls],['/api/v1/device/template','/api/v1/device_config','/api/v1/device_config','/api/v1/device','/api/v1/device'])
+            self.assertLessEqual(len(calls[0][1]),255)
+            self.assertTrue(all(len(x[1])<=99 for x in calls[1:3]))
+            self.assertEqual([x[1] for x in calls[3:]],[t+'-gateway',t+'-child'])
+            for idx,role in ((3,'G'),(4,'C')):
+                body=calls[idx][2];number=body['device_number']
+                self.assertEqual(number,p.fixture_device_number(c,role))
+                self.assertLessEqual(len(number),36);self.assertNotIn(number,ids);ids.add(number)
+                self.assertEqual(body['name'],calls[idx][1]);self.assertLessEqual(len(body['name']),255)
+                self.assertLessEqual(len(body['device_config_id']),36)
+            self.assertLessEqual(len(calls[3][2]['voucher']),500)
+            self.assertEqual(json.loads(calls[3][2]['voucher']),{'reg_pkg':voucher})
+            self.assertLessEqual(len(calls[4][2]['parent_id']),36)
+            self.assertLessEqual(len(calls[4][2]['sub_device_addr']),36)
+            self.assertEqual(calls[4][2]['sub_device_addr'],str(p.UNIT))
+            self.assertEqual(json.loads(calls[2][2]['protocol_config'])['CommandRawList'][0]['FunctionCode'],c.read_fc)
+            self.assertEqual(b.api.call_args_list[0].args[3]['read_write_flag'],'RW')
+            self.assertEqual([x[1] for x in reports],['binding-'+s for s in p.BIND_STAGES]+['legacy-rw-binding'])
+            self.assertEqual(cleanup[0][1],did)
+        self.assertEqual(len(ids),34)
+        first='TP819-RAW-CONTROL-RTU-valid-coil'
+        self.assertEqual((len(first+'-gateway'),len(first+'-child')),(40,38))
+    def test_binding_stage_sanitizes_error_only(self):
+        b=types.SimpleNamespace(report=Mock())
+        label='RTU-valid-coil'
+        errors=[
+            (RuntimeError('POST /api/v1/device: HTTP 400, code 1000'),'HTTP_400 CODE_1000'),
+            (RuntimeError('POST /api/v1/device: returned code 123'),'HTTP_UNKNOWN CODE_123'),
+            (RuntimeError('POST /api/v1/device: HTTP 500, code None'),'HTTP_500 CODE_NONE'),
+            (RuntimeError('POST /api/v1/device: HTTP 400, code secret-payload'),'ERROR_UNCLASSIFIED'),
+            (RuntimeError('private-token=SECRET'),'ERROR_UNCLASSIFIED'),
+            (AssertionError('SECRET'),'ASSERTION_FAILED'),
+            (subprocess.CalledProcessError(1,['SECRET']),'SUBPROCESS_FAILED'),
+        ]
+        for exc,expected in errors:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(type(exc)):p.binding_step(b,label,'gateway-device',Mock(side_effect=exc))
+            self.assertEqual(out.getvalue(),'FAIL_BINDING '+label+' gateway-device '+expected+'\n')
+        b.report.assert_not_called()
+        self.assertEqual(p.binding_step(b,label,'gateway-device',Mock(return_value='fixture-id')),'fixture-id')
+        b.report.assert_called_once_with(label,'binding-gateway-device')
+    def test_export_whitelist_does_not_leak_raw(self):
+        text=pathlib.Path(__file__).with_name('prepare_harness.py').read_text()
+        line=next(l for l in text.splitlines() if l.startswith("grep -E '^FAIL_BINDING"))
+        pattern=line.split("'",2)[1]
+        for value,ok in (
+            ('FAIL_BINDING RTU-valid-coil gateway-device HTTP_400 CODE_1000',True),
+            ('FAIL_BINDING TCP-no-wire-fraction child-device HTTP_UNKNOWN CODE_NONE',True),
+            ('FAIL_BINDING RTU-valid-coil scope-refresh SUBPROCESS_FAILED',True),
+            ('FAIL_BINDING RTU-valid-coil gateway-device HTTP_400 CODE_1000 SECRET',False),
+            ('FAIL_BINDING RTU-valid-coil gateway-device private-token=SECRET',False),
+            ('FAIL_BINDING RTU-valid-coil secret-step HTTP_400 CODE_1000',False)):
+            self.assertEqual(bool(re.fullmatch(pattern,value)),ok)
     def test_runner_guard(self):
         with patch.dict(p.os.environ,{},clear=True):
             with self.assertRaises(AssertionError):p.run_control_cases(None,None,None)

@@ -5,7 +5,7 @@ MQTT injection. Fixture registers are invented; no physical device target.
 No claim of per-point permission, physical execution, or native durable ACK.
 """
 from dataclasses import dataclass
-import ipaddress,json,os,pathlib,re,secrets,socket,struct,subprocess,threading
+import hashlib,ipaddress,json,os,pathlib,re,secrets,socket,struct,subprocess,threading
 
 KEY='generic_probe'
 UNIT=1
@@ -186,23 +186,61 @@ class Fixture:
         self.thread.join(26)
         assert not self.thread.is_alive() and not self.errors,'fixture failed'
 
+BIND_STAGES=('template','model-rw','gateway-config','child-config','child-heartbeat','gateway-device','child-device','scope-refresh')
+CASE_LABELS={c.proto+'-'+c.name for c in CASES}
+
+def fixture_device_number(case,role):
+    # Platform display names remain descriptive. CE CreateDeviceReq imposes
+    # max=36 on device_number; use deterministic independent synthetic IDs.
+    assert role in ('G','C') and case.proto+'-'+case.name in CASE_LABELS
+    h=hashlib.sha256(case.name.encode('ascii')).hexdigest()[:12]
+    result='TP819-RC-'+case.proto+'-'+h+'-'+role
+    assert len(result)<=36
+    return result
+
+def sanitized_binding_failure(exc):
+    # Extract only bounded numeric status/code from the exact lab_api error
+    # format; never concatenate raw exception, path, payload, identity or token.
+    if isinstance(exc,RuntimeError):
+        m=re.fullmatch(r'(?:POST|PUT|GET) /api/v1/[A-Za-z0-9/_-]+: HTTP ([1-5][0-9]{2}), code (-?[0-9]{1,8}|None)',str(exc))
+        if m:return 'HTTP_'+m[1]+' CODE_'+(m[2] if m[2]!='None' else 'NONE')
+        m=re.fullmatch(r'(?:POST|PUT|GET) /api/v1/[A-Za-z0-9/_-]+: returned code (-?[0-9]{1,8}|None)',str(exc))
+        if m:return 'HTTP_UNKNOWN CODE_'+(m[1] if m[1]!='None' else 'NONE')
+    if isinstance(exc,subprocess.CalledProcessError):return 'SUBPROCESS_FAILED'
+    if isinstance(exc,AssertionError):return 'ASSERTION_FAILED'
+    return 'ERROR_UNCLASSIFIED'
+
+def binding_step(base,label,stage,fn):
+    assert label in CASE_LABELS and stage in BIND_STAGES
+    try:result=fn()
+    except Exception as e:
+        print('FAIL_BINDING '+label+' '+stage+' '+sanitized_binding_failure(e),flush=True)
+        raise
+    base.report(label,'binding-'+stage)
+    return result
+
 def make_binding(base,tenant,case):
     label=case.proto+'-'+case.name
     name='TP819-RAW-CONTROL-'+label;typ='MODBUS_'+case.proto
     command={'FunctionCode':case.read_fc,'StartingAddress':ADDR,'Quantity':case.qty,
              'Endianess':'BIG','Interval':5,'DataType':case.data_type,
              'DataIdentifierListStr':KEY,'EquationListStr':case.equation,'DecimalPlacesListStr':''}
-    tid=base.create('/api/v1/device/template',tenant,name,{'name':name,'description':'Disposable generic synthetic legacy control compatibility only'})
+    gcn=name+'-gateway-cfg';cn=name+'-child-cfg';gn=name+'-gateway';dn=name+'-child'
+    gnumber=fixture_device_number(case,'G');dnumber=fixture_device_number(case,'C')
+    assert len(name)<=255 and max(len(gcn),len(cn))<=99 and max(len(gn),len(dn))<=255
+    assert len(gnumber)<=36 and len(dnumber)<=36 and gnumber!=dnumber
+    tid=binding_step(base,label,'template',lambda:base.create('/api/v1/device/template',tenant,name,{'name':name,'description':'Disposable generic synthetic legacy control compatibility only'}))
     # Explicit test owner RW grants; not a CE per-point security proof.
-    base.api('POST','/api/v1/device/model/telemetry',tenant,{'data_identifier':KEY,'data_name':KEY,'unit':'W','data_type':'Number','read_write_flag':'RW','description':'Generic synthetic compatibility fixture','device_template_id':tid})
-    gcn=name+'-gateway-cfg';gc=base.create('/api/v1/device_config',tenant,gcn,{'name':gcn,'device_type':'2','protocol_type':typ,'device_conn_type':'A','voucher_type':'REG_PKG'})
-    cn=name+'-child-cfg';cc=base.create('/api/v1/device_config',tenant,cn,{'name':cn,'device_type':'3','protocol_type':typ,'device_conn_type':'A','device_template_id':tid,'protocol_config':json.dumps({'CommandRawList':[command]})})
-    base.api('PUT','/api/v1/device_config',tenant,{'id':cc,'other_config':json.dumps({'heartbeat':120,'online_timeout':0})})
+    binding_step(base,label,'model-rw',lambda:base.api('POST','/api/v1/device/model/telemetry',tenant,{'data_identifier':KEY,'data_name':KEY,'unit':'W','data_type':'Number','read_write_flag':'RW','description':'Generic synthetic compatibility fixture','device_template_id':tid}))
+    gc=binding_step(base,label,'gateway-config',lambda:base.create('/api/v1/device_config',tenant,gcn,{'name':gcn,'device_type':'2','protocol_type':typ,'device_conn_type':'A','voucher_type':'REG_PKG'}))
+    cc=binding_step(base,label,'child-config',lambda:base.create('/api/v1/device_config',tenant,cn,{'name':cn,'device_type':'3','protocol_type':typ,'device_conn_type':'A','device_template_id':tid,'protocol_config':json.dumps({'CommandRawList':[command]})}))
+    binding_step(base,label,'child-heartbeat',lambda:base.api('PUT','/api/v1/device_config',tenant,{'id':cc,'other_config':json.dumps({'heartbeat':120,'online_timeout':0})}))
     voucher='TP819-CONTROL-'+secrets.token_hex(12)
-    gn=name+'-gateway';gid=base.create('/api/v1/device',tenant,gn,{'name':gn,'device_number':gn,'device_config_id':gc,'voucher':json.dumps({'reg_pkg':voucher},separators=(',',':'))})
-    dn=name+'-child';did=base.create('/api/v1/device',tenant,dn,{'name':dn,'device_number':dn,'parent_id':gid,'device_config_id':cc,'sub_device_addr':str(UNIT)})
+    gv=json.dumps({'reg_pkg':voucher},separators=(',',':'));assert len(gv)<=500
+    gid=binding_step(base,label,'gateway-device',lambda:base.create('/api/v1/device',tenant,gn,{'name':gn,'device_number':gnumber,'device_config_id':gc,'voucher':gv}))
+    did=binding_step(base,label,'child-device',lambda:base.create('/api/v1/device',tenant,dn,{'name':dn,'device_number':dnumber,'parent_id':gid,'device_config_id':cc,'sub_device_addr':str(UNIT)}))
     cleanup=[('/api/v1/device',did,dn),('/api/v1/device',gid,gn),('/api/v1/device_config',cc,cn),('/api/v1/device_config',gc,gcn),('/api/v1/device/template',tid,name)]
-    subprocess.run(['python3','tools/scope_sync.py','once','--stack-dir',base.os.getcwd()],check=True,stdout=subprocess.DEVNULL)
+    binding_step(base,label,'scope-refresh',lambda:subprocess.run(['python3','tools/scope_sync.py','once','--stack-dir',base.os.getcwd()],check=True,stdout=subprocess.DEVNULL))
     base.report(label,'legacy-rw-binding')
     return voucher,did,cleanup
 
