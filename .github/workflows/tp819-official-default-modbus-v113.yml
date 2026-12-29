@@ -1,0 +1,64 @@
+name: TP819 official default v113 Modbus stock synthetic acceptance
+on:
+  push:
+    branches: [tp819/v113-modbus-default-stock]
+permissions:
+  contents: read
+concurrency:
+  group: tp819-official-default-modbus-v113
+  cancel-in-progress: false
+jobs:
+  stock:
+    if: github.repository == 'ThingsPanel/modbus-protocol-plugin' && github.ref == 'refs/heads/tp819/v113-modbus-default-stock'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fresh, reapply]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      TP819_PROJECT: ${{ format('tp819-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+      TP819_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact reused fixture and original stock default lifecycle
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$TP819_PROJECT" =~ ^tp819-ci-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          git diff --name-only 844f61da9b4ff1a06b7f3f10590e6c9c901ee43a HEAD | while IFS= read -r f; do
+            case "$f" in ci/tp819-stock-default-v113/*|.github/workflows/tp819-official-default-modbus-v113.yml) ;; *) exit 1;; esac
+          done
+          base="$RUNNER_TEMP/$TP819_PROJECT"
+          mkdir -p "$base/harness"
+          git init -q "$base/kit-source"
+          prior=e8daa21c685f89d64642932f97a6a435c9ceabf5
+          git -C "$base/kit-source" fetch --depth=1 https://github.com/ThingsPanel/thingspanel-connector-kit.git "$prior"
+          test "$(git -C "$base/kit-source" rev-parse FETCH_HEAD)" = "$prior"
+          git -C "$base/kit-source" archive "$prior" ci/tp819-templates/run.sh ci/tp819-templates/lab_api.py ci/tp819-templates/prepare_stack.py | tar -xf - -C "$base/harness"
+          ci="$base/harness/ci/tp819-templates"
+          cd ci/tp819-stock-candidate
+          printf '%s  %s\n' e4996499590a73b54cf2324180c4ae22faf9af82ec2b19defdcd00623fe2f7f4 probe.py 7ee5387a5f7d0ef0c173236846e03ba67be5c96af66da0c977855be777dfb440 control_probe.py | sha256sum -c
+          python3 -m unittest -v test_control_probe.py test_verify_archive.py
+          cd ../..
+          printf '%s  %s\n' de8cb4a693c536913d92a332a7acbc079bab0c71268f26bce13160f58f609099 "$ci/lab_api.py" 0e762266d047c3550d9caf09333cd64fa7ff964d2f84d52f82344c9e3b3c9529 "$ci/prepare_stack.py" | sha256sum -c
+          python3 ci/tp819-stock-default-v113/prepare_harness.py "$ci/run.sh" "$ci/run-final.sh" 7908a073986fd0cc798e5fe854c6d2078a2a59429b78c33f9ce04ecca1c83eb4
+          bash -n "$ci/run-final.sh"
+          # Fail before any Docker use until genuine public/default pins are reviewed.
+          PYTHONPATH=ci/tp819-stock-default-v113 python3 -c 'import official; official.require_live()'
+          sudo env "PATH=$PATH" "GITHUB_ACTIONS=$GITHUB_ACTIONS" "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "RUNNER_OS=$RUNNER_OS" "RUNNER_ARCH=$RUNNER_ARCH" "RUNNER_TEMP=$RUNNER_TEMP" "TP819_PROJECT=$TP819_PROJECT" "TP819_MODE=$TP819_MODE" "TP819_LAB_DIR=$base/stack" "TP819_EVIDENCE=$base/evidence" "TP819_NATIVE_HARNESS=$ci" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$PWD" bash "$ci/run-final.sh"
+      - name: Sanitized fixed evidence only
+        if: always()
+        run: |
+          base="$RUNNER_TEMP/$TP819_PROJECT/evidence"
+          if sudo test -f "$base/acceptance.txt"; then sudo chown "$(id -u):$(id -g)" "$base" "$base/acceptance.txt"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: modbus-v113-${{ matrix.mode }}-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/acceptance.txt
+          if-no-files-found: warn
+          retention-days: 30
