@@ -157,6 +157,59 @@ class TestFixture(unittest.TestCase):
             ('FAIL_BINDING RTU-valid-coil gateway-device private-token=SECRET',False),
             ('FAIL_BINDING RTU-valid-coil secret-step HTTP_400 CODE_1000',False)):
             self.assertEqual(bool(re.fullmatch(pattern,value)),ok)
+    def test_full_run_case_mock_all_paths_after_binding(self):
+        # Exercise the actual orchestration function, not just wire helpers.
+        # All API, time progress, fixture socket and measurements are synthetic
+        # mocks, strictly offline; this is not stock platform evidence.
+        import threading
+        for c in p.CASES:
+            with self.subTest(case=c.proto+'-'+c.name):
+                active=[];history=[];current={};clock=[100];fixtures=[]
+                class FakeFixture:
+                    def __init__(self,ip,voucher,case):
+                        self.case=case;self.state=case.initial;self.reads=0;self.writes=0;self.write_values=[]
+                        self.errors=[];self.ack_sent=threading.Event();self.closed_by_driver=threading.Event();self.started=False;self.closed=False
+                        active[:]=[self];fixtures.append(self)
+                    def start(self):
+                        self.started=True
+                    def close(self):
+                        self.closed=True
+                    def snapshot(self):
+                        return self.reads,self.writes,self.state,list(self.write_values)
+                    def poll(self):
+                        assert self.started and not self.closed
+                        self.reads+=1;clock[0]+=1
+                        value=self.state*2 if self.case.equation else self.state
+                        current.update(ts=clock[0],value=value);history.append(dict(current))
+                def wait(label,stage,fn,timeout):
+                    for _ in range(10):
+                        f=active[0]
+                        if not f.closed:f.poll()
+                        if fn():return
+                    raise AssertionError('mock gate failed '+stage)
+                def api(method,path,tenant,body):
+                    f=active[0]
+                    if not f.case.rejected:
+                        f.writes+=1;f.write_values.append(f.case.requested);f.ack_sent.set()
+                        if f.case.mode=='applied':f.state=f.case.requested
+                        elif f.case.mode!='ack-only':f.closed_by_driver.set()
+                    return None
+                base=types.SimpleNamespace(
+                    wait=wait,telemetry=lambda t,d:dict(current),history=lambda t,d,start:list(history),
+                    eq=lambda a,b:isinstance(a,(int,float)) and not isinstance(a,bool) and a==b,
+                    api=Mock(side_effect=api),report=Mock(),cleanup_rows=Mock())
+                binding=('fake-fixture-voucher','fake-child-id',[('fixture-path','fixture-id','fixture-name')])
+                with patch.object(p,'Fixture',FakeFixture),patch.object(p,'make_binding',return_value=binding) as setup:
+                    p.run_case(base,'fake-tenant','172.31.219.240',c)
+                setup.assert_called_once_with(base,'fake-tenant',c)
+                base.api.assert_called_once_with('POST','/api/v1/telemetry/datas/pub','fake-tenant',{'device_id':'fake-child-id','value':json.dumps({p.KEY:c.requested},separators=(',',':'))})
+                base.cleanup_rows.assert_called_once_with('fake-tenant',c.proto+'-'+c.name,binding[2])
+                self.assertTrue(all(f.closed for f in fixtures))
+                self.assertEqual(fixtures[0].writes,0 if c.rejected else 1)
+                if c.mode not in ('no-wire','applied','ack-only'):
+                    self.assertEqual(len(fixtures),2);self.assertEqual(fixtures[1].writes,0)
+                else:self.assertEqual(len(fixtures),1)
+                self.assertEqual(current['value'],c.requested if c.mode=='applied' else c.baseline)
     def test_runner_guard(self):
         with patch.dict(p.os.environ,{},clear=True):
             with self.assertRaises(AssertionError):p.run_control_cases(None,None,None)
