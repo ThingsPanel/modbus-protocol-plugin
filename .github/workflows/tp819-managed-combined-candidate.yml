@@ -1,0 +1,130 @@
+name: TP819 combined managed Modbus 1.0.4 candidate (test only)
+on:
+  push:
+    branches: [tp819/managed-envelope-stock-v104]
+permissions:
+  contents: read
+concurrency:
+  group: tp819-managed-envelope-stock-v104
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'ThingsPanel/modbus-protocol-plugin' && github.ref == 'refs/heads/tp819/managed-envelope-stock-v104'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 80
+    env:
+      TP819_PROJECT: ${{ format('tp819-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+      TP819_SOURCE: 105d44d8ff61e77c9dac24293d8685eef4713d48
+      TP819_TREE: 4b2e868bb93d9724c71a5b05045fdfecf402e062
+      TP819_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Checkout exact reviewed driver independently and validate native source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_OS" == Linux ]]
+          [[ "$TP819_PROJECT" =~ ^tp819-ci-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          case "$TP819_ARCH" in
+            amd64) [[ "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]];;
+            arm64) [[ "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == aarch64 ]];;
+            *) exit 2;;
+          esac
+          [[ "$(go env GOOS)/$(go env GOARCH)" == "linux/$TP819_ARCH" ]]
+          git merge-base --is-ancestor "$TP819_SOURCE" HEAD
+          # Only reviewed test workflow/harness changes, never production driver files.
+          git diff --name-only "$TP819_SOURCE" HEAD | while IFS= read -r file; do
+            case "$file" in
+              ci/tp819-stock-candidate/control_probe.py|ci/tp819-stock-candidate/probe.py|ci/tp819-stock-candidate/test_control_probe.py|ci/tp819-stock-candidate/build_combined_candidate.sh|ci/tp819-stock-candidate/prepare_harness.py|ci/tp819-stock-candidate/prepare_lab_candidate.sh|ci/tp819-stock-candidate/test_verify_archive.py|ci/tp819-stock-candidate/verify_archive.py|.github/workflows/tp819-managed-combined-candidate.yml) ;;
+              *) echo 'FAIL unexpected source diff'; exit 1;;
+            esac
+          done
+          home="$RUNNER_TEMP/$TP819_PROJECT"
+          mkdir -p "$home/driver-source" "$home/evidence"
+          git init -q "$home/driver-source"
+          git -C "$home/driver-source" fetch --depth=1 https://github.com/ThingsPanel/modbus-protocol-plugin.git "$TP819_SOURCE"
+          git -C "$home/driver-source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$home/driver-source" rev-parse HEAD)" = "$TP819_SOURCE"
+          test "$(git -C "$home/driver-source" rev-parse HEAD^{tree})" = "$TP819_TREE"
+          (cd "$home/driver-source"
+            go test -count=1 ./...
+            go test -race -count=1 ./...
+            # Existing baseline direct.go lostcancel only, preserved as known limitation.
+            go vet -lostcancel=false ./...
+            test -z "$(git status --porcelain --untracked-files=all)"
+          )
+          (cd ci/tp819-stock-candidate
+            python3 -m unittest -v test_control_probe.py test_verify_archive.py
+            bash -n build_combined_candidate.sh
+            bash -n prepare_lab_candidate.sh
+          )
+      - name: Native ARM64 exact archive and Docker reload
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/$TP819_PROJECT"
+          bash ci/tp819-stock-candidate/build_combined_candidate.sh "$home/driver-source" "$home/evidence" arm64
+          printf '%s\n' 'PASS native Linux ARM64 source/race/vet (known baseline lostcancel excluded), exact managed build/OCI and classic archive, actual uid/gid and binary SHA, Docker reload. NOT platform, real hardware, or official publication.' > "$home/evidence/acceptance.txt"
+      - name: AMD64 exact archive and isolated stock 1.4.10 read and legacy control gates
+        if: matrix.arch == 'amd64'
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/$TP819_PROJECT"
+          mkdir -p "$home/harness"
+          git init -q "$home/kit-source"
+          prior=e8daa21c685f89d64642932f97a6a435c9ceabf5
+          git -C "$home/kit-source" fetch --depth=1 https://github.com/ThingsPanel/thingspanel-connector-kit.git "$prior"
+          test "$(git -C "$home/kit-source" rev-parse FETCH_HEAD)" = "$prior"
+          git -C "$home/kit-source" archive "$prior" ci/tp819-templates/run.sh ci/tp819-templates/lab_api.py ci/tp819-templates/prepare_stack.py | tar -xf - -C "$home/harness"
+          ci="$home/harness/ci/tp819-templates"
+          python3 ci/tp819-stock-candidate/prepare_harness.py "$ci/run.sh" "$ci/run-candidate.sh" 7908a073986fd0cc798e5fe854c6d2078a2a59429b78c33f9ce04ecca1c83eb4
+          bash -n "$ci/run-candidate.sh"
+          export TP819_NATIVE_HARNESS="$ci"
+          export TP819_DRIVER_SOURCE="$home/driver-source"
+          export TP819_LAB_DIR="$home/stack"
+          export TP819_EVIDENCE="$home/evidence"
+          rc=0
+          sudo env "PATH=$PATH" "GITHUB_ACTIONS=$GITHUB_ACTIONS" "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "RUNNER_OS=$RUNNER_OS" "RUNNER_ARCH=$RUNNER_ARCH" "RUNNER_TEMP=$RUNNER_TEMP" "TP819_PROJECT=$TP819_PROJECT" "TP819_LAB_DIR=$TP819_LAB_DIR" "TP819_EVIDENCE=$TP819_EVIDENCE" "TP819_NATIVE_HARNESS=$TP819_NATIVE_HARNESS" "TP819_DRIVER_SOURCE=$TP819_DRIVER_SOURCE" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$PWD" bash "$ci/run-candidate.sh" || rc=$?
+          if sudo test -d "$TP819_EVIDENCE"; then
+            sudo chown "$(id -u):$(id -g)" "$TP819_EVIDENCE"
+            for n in acceptance.txt candidate-image.json build-source.json modbus-image-linux-amd64.tar; do
+              if sudo test -f "$TP819_EVIDENCE/$n"; then
+                sudo chown "$(id -u):$(id -g)" "$TP819_EVIDENCE/$n"
+              fi
+            done
+          fi
+          exit "$rc"
+      - name: Fixed acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modbus-combined-${{ matrix.arch }}-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/acceptance.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Exact verified archive only after architecture's gates pass
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modbus-combined-${{ matrix.arch }}-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/candidate-image.json
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/build-source.json
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/modbus-image-linux-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
