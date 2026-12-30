@@ -66,7 +66,7 @@ def native(folder):
             if not isinstance(data,(dict,list)):raise SystemExit('native read-only response not structured')
     print('PASS actual native Encore owner GET devices/templates and foreign ordinary tenant own-scope read; no unauthenticated access')
     digest=json.loads(pathlib.Path(os.environ['TP819_BUILD_RESULT']).read_text())['image_archive_sha256']
-    expected={'id':'cbe20c74-ef5e-5245-81cd-409ad2832c91','version':'0.0.1+'+digest,'schemaDigest':'5a70a0075de6592972e8ee0ffd65a6955d02adf862cd744d9e87f151e2066ac4','protocols':['MODBUS_TCP'],'deviceKinds':['standalone']}
+    expected={'id':'cbe20c74-ef5e-5245-81cd-409ad2832c91','version':'0.0.2+'+digest,'schemaDigest':'0b1b1e589cf9b9ee5b7adc4ad1c3381039b455c18eb55721554b3d7952430511','protocols':['MODBUS_TCP'],'deviceKinds':['standalone']}
     for k in ('owner','foreign'):
         providers=call(NATIVE,'GET','/api/v2/connection-providers',result[k]['token'],native=True)
         matches=[v for v in providers['items'] if v.get('id')==expected['id'] and v.get('version')==expected['version']]

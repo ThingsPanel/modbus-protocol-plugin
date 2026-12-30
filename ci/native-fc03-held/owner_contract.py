@@ -16,8 +16,8 @@ def envelope(body):
  need(isinstance(body,dict) and "data" in body,"native v2 envelope required")
  return body["data"]
 def model_request(name):
- need(re.fullmatch("tp819-fc03-[a-z0-9-]{1,40}",name) is not None,"unique lab name required")
- return {"model":{"name":name,"fields":[{"kind":"TELEMETRY","identifier":"fixture_reading","nameI18n":{"default":"Synthetic FC03 reading"},"valueType":{"kind":"INT","constraint":{"min":0,"max":65535}},"access":{"read":True,"write":False,"observe":True}}]}}
+ need(re.fullmatch("tp819-fc0[34]-[a-z0-9-]{1,40}",name) is not None,"unique lab name required")
+ return {"model":{"name":name,"fields":[{"kind":"TELEMETRY","identifier":"fixture_reading","nameI18n":{"default":"Synthetic Modbus reading"},"valueType":{"kind":"INT","constraint":{"min":0,"max":65535}},"access":{"read":True,"write":False,"observe":True}}]}}
 def publish_request(create):
  return {"modelID":ident(create["modelID"]),"expectedDraftRevision":integer(create["draftRevision"])}
 def provider_pin(provider,artifact_digest,semver):
@@ -26,15 +26,16 @@ def provider_pin(provider,artifact_digest,semver):
  need(re.fullmatch("[0-9a-f]{64}",artifact_digest) is not None,"actual package digest required")
  need(provider["version"]==semver+"+"+artifact_digest and re.fullmatch("[0-9a-f]{64}",provider["schemaDigest"]) is not None,"provider artifact/schema mismatch")
  return provider["version"],provider["schemaDigest"]
-def template_request(name,published,provider,artifact_digest,semver):
+def template_request(name,published,provider,artifact_digest,semver,function=3):
+ need(type(function) is int and function in (3,4),"exact read function required")
  # Native template create does NOT accept administrativeState. It is enabled by default.
  model=ident(published["modelID"]);revision=integer(published["publishedRevision"])
  need(published.get("checksum"),"actual publish checksum required")
  v,d=provider_pin(provider,artifact_digest,semver)
- return {"name":name,"configuration":{"deviceKind":"standalone","model":{"modelId":model,"publishedRevision":revision},"access":{"mode":"protocol_connector","protocol":"MODBUS_TCP","providerId":EXPECTED["provider_id"],"providerVersion":v,"schemaDigest":d,"parameters":{"CommandRawList":[{"FunctionCode":3,"Interval":5,"StartingAddress":10,"Quantity":1,"DataType":"uint16","DataIdentifierListStr":"fixture_reading","Endianess":"BIG","EquationListStr":"","DecimalPlacesListStr":""}]},"credentialPolicy":{"kind":"none","autoRegister":False},"onlinePolicy":{"mode":"activity","timeoutSeconds":60},"connectionDirection":"platform_to_device","serviceInstanceId":None},"topicMappings":[],"processingScripts":[],"customFieldDefinitions":[]}}
+ return {"name":name,"configuration":{"deviceKind":"standalone","model":{"modelId":model,"publishedRevision":revision},"access":{"mode":"protocol_connector","protocol":"MODBUS_TCP","providerId":EXPECTED["provider_id"],"providerVersion":v,"schemaDigest":d,"parameters":{"CommandRawList":[{"FunctionCode":function,"Interval":5,"StartingAddress":10,"Quantity":1,"DataType":"uint16","DataIdentifierListStr":"fixture_reading","Endianess":"BIG","EquationListStr":"","DecimalPlacesListStr":""}]},"credentialPolicy":{"kind":"none","autoRegister":False},"onlinePolicy":{"mode":"activity","timeoutSeconds":60},"connectionDirection":"platform_to_device","serviceInstanceId":None},"topicMappings":[],"processingScripts":[],"customFieldDefinitions":[]}}
 def device_request(name,template,owner_raw):
  need(template["tenantId"]==normalized(owner_raw) and template["administrativeState"]=="enabled","template not actual enabled owner resource")
- need(re.fullmatch("tp819-fc03-[a-z0-9-]{1,25}",name) is not None,"explicit fixture device identity required")
+ need(re.fullmatch("tp819-fc0[34]-[a-z0-9-]{1,25}",name) is not None,"explicit fixture device identity required")
  return {"name":name,"deviceNumber":name,"deviceKind":"standalone","templateId":ident(template["id"]),"initialAdministrativeState":"enabled","deviceParameters":{"host":"172.31.219.80","port":15020,"unitId":7}}
 def inactive_device(device,owner_raw,template_id):
  need(device["tenantId"]==normalized(owner_raw) and device["templateId"]==template_id and device["administrativeState"]=="enabled" and device["activationState"]=="inactive" and device["runtimeRef"] is None,"not exact inactive owner device")

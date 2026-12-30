@@ -6,7 +6,7 @@
   "ca_apk_sha256": "0ff2550833ee3e5ace48fab67147b49f80b77dfe34ab85e5a3ba63b178710d53",
   "ca_apk_size": 129340,
   "ca_apk_url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/ca-certificates-20261020-r0.apk",
-  "fixture_semver": "0.0.1",
+  "fixture_semver": "0.0.2",
   "go_child": "sha256:22fd5e8c283a9b316d354936249e36b061c10f6861331230732988d7c39ad3af",
   "go_config": "sha256:f20ed8c9bcf7f6b833b53a410c3aae3af8e806e676d3171afd3b7d68d367e21b",
   "go_index": "sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe",

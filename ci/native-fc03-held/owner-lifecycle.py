@@ -13,8 +13,8 @@ owners=json.loads((base/'private-role/owners.private.json').read_text())
 admin=owners['admin']['token'];own=owners['owner']['token'];foreign=owners['foreign']['token']
 raw=owners['owner']['raw_tenant'];build=json.loads(pathlib.Path(os.environ['TP819_BUILD_RESULT']).read_text());digest=build['image_archive_sha256']
 provider=[json.loads(s) for s in (base/'publisher-actual.log').read_text().splitlines() if s.strip()][-1]
-assert provider['providerId']==EXPECTED['provider_id'] and provider['schemaDigest']=='5a70a0075de6592972e8ee0ffd65a6955d02adf862cd744d9e87f151e2066ac4'
-provider_pin(provider,digest,'0.0.1')
+assert provider['providerId']==EXPECTED['provider_id'] and provider['schemaDigest']=='0b1b1e589cf9b9ee5b7adc4ad1c3381039b455c18eb55721554b3d7952430511'
+provider_pin(provider,digest,'0.0.2')
 statepath=base/'managed-state.json'; counters=base/'fixture/counters.json'
 def save(st):
  tmp=statepath.with_suffix('.tmp')
@@ -32,7 +32,9 @@ def wait(label,fn,seconds=120):
   if result:return result
   time.sleep(2)
  raise SystemExit('HOLD '+label+' timed out')
-def read_count():return json.loads(counters.read_text())['read_count']
+def read_count():
+ data=json.loads(counters.read_text());assert data['reject_count']==0,'unexpected fixture function/range or malformed traffic'
+ return data['read_count']
 def assert_quiet(seconds=15):
  prior=read_count();time.sleep(seconds);assert read_count()==prior
 def ro_sql(db,statement):
@@ -43,7 +45,7 @@ phase=sys.argv[1]
 if phase=='install':
  entries=call(BASE,'GET','/api/v1/plugin/catalog',admin)
  found=[e for e in entries if e['id']=='modbus']
- assert len(found)==1 and found[0]['version']=='0.0.1' and not found[0].get('installation')
+ assert len(found)==1 and found[0]['version']=='0.0.2' and not found[0].get('installation')
  row=call(BASE,'POST','/api/v1/plugin/installs',admin,{'plugin_id':'modbus','config':{}},extra=key())
  iid=row['id']
  def ready():
@@ -77,13 +79,13 @@ elif phase=='bind':
   print('PASS BIND GATE '+label,flush=True)
  with bind_gate('zero-prebind-wire'):
   st=load();assert read_count()==0;assert_quiet();assert read_count()==0
- name='tp819-fc03-lab'
+ name='tp819-fc04-lab'
  with bind_gate('create-model'):
   created=native('POST','/api/v2/thing-model-commands/create',model_request(name),headers=key())
  with bind_gate('publish-model'):
   published=native('POST','/api/v2/thing-model-commands/publish',publish_request(created),headers=key())
  with bind_gate('create-template'):
-  _,_,response=native('POST','/api/v2/device-access-templates',template_request(name,published,provider,digest,'0.0.1'),expect=(200,201),headers=key(),raw_response=True)
+  _,_,response=native('POST','/api/v2/device-access-templates',template_request(name,published,provider,digest,'0.0.2',function=4),expect=(200,201),headers=key(),raw_response=True)
   template=envelope(response)
  with bind_gate('create-inactive-device'):
   _,_,response=native('POST','/api/v2/devices',device_request(name,template,raw),expect=(200,201),headers=key(),raw_response=True)
@@ -139,7 +141,7 @@ elif phase=='read':
  wait('native online state',lambda:get('/api/v2/devices/'+did+'/runtime-state').get('connectivity')=='online',90)
  for route,query in [('latest-telemetry',None),('readings',q),('runtime-state',None)]:
   native('GET','/api/v2/devices/'+did+'/'+route,token=foreign,query=query,expect=(403,404),raw_response=True)
- print('PASS GATE actual distinct FC03 current history connectivity and cross-tenant read denial')
+ print('PASS GATE actual distinct FC04 current history connectivity and cross-tenant read denial')
 elif phase=='disable':
  st=load();did=st['device'];d=get('/api/v2/devices/'+did)
  _,headers,body=native('GET','/api/v2/devices/'+did+'/administrative-state',raw_response=True)
@@ -155,5 +157,5 @@ elif phase=='disable':
 elif phase=='quiet':
  st=load();assert get('/api/v2/devices/'+st['device'])['administrativeState']=='disabled'
  assert_quiet(20)
- print('PASS GATE no renewed FC03 polls after normal scope refresh')
+ print('PASS GATE no renewed FC04 polls after normal scope refresh')
 else:raise SystemExit('unknown test phase')

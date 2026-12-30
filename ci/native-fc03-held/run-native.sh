@@ -61,9 +61,9 @@ PY
  exit "$rc"
 }
 trap finish EXIT
-note 'Private CI only: actual local AMD64 Modbus FC03 fixture; no release, distribution, real hardware or stock-default opt-in claim'
+note 'Private CI only: actual local AMD64 Modbus FC04 fixture; no release, distribution, real hardware or stock-default opt-in claim'
 step private-candidate-build bash "$CI/hosted-build/build-private.sh"
-DIGEST=$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["fixture_semver"]=="0.0.1";print(d["local_provider_artifact_digest"])' "$TP819_BUILD_RESULT")
+DIGEST=$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["fixture_semver"]=="0.0.2";print(d["local_provider_artifact_digest"])' "$TP819_BUILD_RESULT")
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
 note "Private artifact digest $DIGEST"
 # Exact historical stock bootstrap from already proven official harness; all frontend/API ports loopback.
@@ -102,20 +102,35 @@ step restart-native-proxy docker compose restart frontend
 step verify-native-stack python3 config/native/prepare.py --verify
 STAGE=provider-build
 test "$(sha256sum "$TP819_CE_SOURCE/deploy/modbus-native-sync/manifests/standalone.json" | cut -d' ' -f1)" = 4ce2017b34d2afb56764db806fde5cc20f6e5b1102b1f9d8ee5e5b85698593c5
+# Exact reviewed private schema overlay only; original source/ordinary publisher is pinned.
+STAGE=private-fc04-provider-overlay
+python3 - "$TP819_CE_SOURCE/deploy/modbus-native-sync/manifests/standalone.json" "$CI/standalone-fc03-fc04.REVIEW-ONLY.json" <<'PYSCHEMA'
+import hashlib,json,pathlib,sys
+p,c=map(pathlib.Path,sys.argv[1:]); original=p.read_bytes(); candidate=c.read_bytes()
+assert hashlib.sha256(original).hexdigest()=='4ce2017b34d2afb56764db806fde5cc20f6e5b1102b1f9d8ee5e5b85698593c5'
+assert hashlib.sha256(candidate).hexdigest()=='8fa357b47dcf6e0de724c1ba37ddda9cadd22d6ba05bcb626a0dc154cf61bc52'
+a,b=map(json.loads,(original,candidate))
+field=b['configurationSchema']['properties']['CommandRawList']['items']['properties']['FunctionCode']
+assert field['enum']==[3,4] and field['default']==3
+field['enum']=[3]
+assert a==b
+p.write_bytes(candidate)
+PYSCHEMA
+note 'PASS exact private standalone FC03/04 schema overlay; gateway/subdevice unchanged and unused'
 (cd "$TP819_CE_SOURCE/deploy/modbus-native-sync"; step provider-build env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=local python3 build-publisher.py -o "$BASE/private/publisher")
 # Actual official immutable three provider schemas; no arbitrary manifest mutation.
-step publisher-validate "$BASE/private/publisher" --publish-once MODBUS_TCP --version 0.0.1 --digest "$DIGEST" --validate-only
+step publisher-validate "$BASE/private/publisher" --publish-once MODBUS_TCP --version 0.0.2 --digest "$DIGEST" --validate-only
 python3 - "$BASE/private/publisher-validate.log" "$DIGEST" <<'PY'
 import json,sys
 a=[json.loads(s) for s in open(sys.argv[1])];h=sys.argv[2][7:]
-expected=[('3f41bb79-ca23-52ac-85e7-45c5f0ec3f7c','gateway','2523e3583577f33908ea13803f0fb804514d78d1ca038e5e5b20dc924d986792'),('d992483c-0bdd-5425-ba0e-c33014c4d3c7','subdevice','fc3714a81cf5b87663d703bff554f062486c3f9a943ab6510f4fe8bf90b7b6d5'),('cbe20c74-ef5e-5245-81cd-409ad2832c91','standalone','5a70a0075de6592972e8ee0ffd65a6955d02adf862cd744d9e87f151e2066ac4')]
+expected=[('3f41bb79-ca23-52ac-85e7-45c5f0ec3f7c','gateway','2523e3583577f33908ea13803f0fb804514d78d1ca038e5e5b20dc924d986792'),('d992483c-0bdd-5425-ba0e-c33014c4d3c7','subdevice','fc3714a81cf5b87663d703bff554f062486c3f9a943ab6510f4fe8bf90b7b6d5'),('cbe20c74-ef5e-5245-81cd-409ad2832c91','standalone','0b1b1e589cf9b9ee5b7adc4ad1c3381039b455c18eb55721554b3d7952430511')]
 assert len(a)==3
-for r,(pid,kind,sha) in zip(a,expected):assert r['providerId']==pid and r['deviceKinds']==[kind] and r['protocols']==['MODBUS_TCP'] and r['version']=='0.0.1+'+h and r['schemaDigest']==sha
+for r,(pid,kind,sha) in zip(a,expected):assert r['providerId']==pid and r['deviceKinds']==[kind] and r['protocols']==['MODBUS_TCP'] and r['version']=='0.0.2+'+h and r['schemaDigest']==sha
 PY
 STAGE=provider-publication
 test "$(docker compose exec -T postgres psql -X -At -U postgres -d connector_runtime -c 'SELECT count(*) FROM provider_releases')" = 0
 test "$(docker compose exec -T postgres psql -X -At -U postgres -d connector_runtime -c 'SELECT count(*) FROM provider_publication_events')" = 0
-step publisher-actual docker run --rm --network "${TP819_PROJECT}_thingspanel_network" --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$BASE/private/publisher,dst=/publisher,readonly" --mount "type=bind,src=$BASE/private/private-role/publisher.dsn,dst=/run/secrets/tcp-publisher,readonly" alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 /publisher --publish-once MODBUS_TCP --version 0.0.1 --digest "$DIGEST" --dsn-file /run/secrets/tcp-publisher
+step publisher-actual docker run --rm --network "${TP819_PROJECT}_thingspanel_network" --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$BASE/private/publisher,dst=/publisher,readonly" --mount "type=bind,src=$BASE/private/private-role/publisher.dsn,dst=/run/secrets/tcp-publisher,readonly" alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 /publisher --publish-once MODBUS_TCP --version 0.0.2 --digest "$DIGEST" --dsn-file /run/secrets/tcp-publisher
 cmp "$BASE/private/publisher-validate.log" "$BASE/private/publisher-actual.log"
 test "$(docker compose exec -T postgres psql -X -At -U postgres -d connector_runtime -c 'SELECT count(*) FROM provider_releases')" = 3
 test "$(docker compose exec -T postgres psql -X -At -U postgres -d connector_runtime -c 'SELECT count(*) FROM provider_publication_events')" = 3
@@ -133,7 +148,7 @@ mkdir -m700 "$BASE/private/fixture"
 printf '123' > "$BASE/private/fixture/value.json";chmod 600 "$BASE/private/fixture/value.json"
 chown -R 65534:65534 "$BASE/private/fixture"
 step fixture-image docker pull --platform linux/amd64 python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
-step fixture-start docker run -d --name "$TP819_PROJECT-simulator" --network "$TP819_PROJECT"_thingspanel_network --ip 172.31.219.80 --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges -e TP819_PROJECT="$TP819_PROJECT" --mount "type=bind,src=$CI,dst=/code,readonly" --mount "type=bind,src=$BASE/private/fixture,dst=/fixture" python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc python -B /code/fixture.py --disposable-project "$TP819_PROJECT" --private-dir /fixture
+step fixture-start docker run -d --name "$TP819_PROJECT-simulator" --network "$TP819_PROJECT"_thingspanel_network --ip 172.31.219.80 --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges -e TP819_PROJECT="$TP819_PROJECT" --mount "type=bind,src=$CI,dst=/code,readonly" --mount "type=bind,src=$BASE/private/fixture,dst=/fixture" python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc python -B /code/fixture.py --disposable-project "$TP819_PROJECT" --private-dir /fixture --function 4
 # Actual pinned stock Agent; only private test catalog and ephemeral signer, never official signature.
 STAGE=lab-catalog
 python3 - "$BASE/private/catalog-entry.json" <<'PY'
@@ -143,8 +158,8 @@ owner=json.load(open(os.environ['TP819_LAB_PRIVATE_DIR']+'/private-role/owners.p
 # Closed known stock schema; reject image_ref/tag/repository or unexpected runtime fields.
 allowed={'description','display_name','entrypoint','env','env_from_stack','health','id','identity','image_archive_sha256','image_id','image_platform','installer_commit','kind','platform','source_commit','version'}
 assert set(e)==allowed and e['entrypoint']=='/app/tp-plugin-modbus' and e['platform']['service_identifier']=='MODBUS'
-e.pop('installer_commit');e['image_id']=b['image_id'];e['image_archive_sha256']=b['image_archive_sha256'];e['image_platform']='linux/amd64';e['version']='0.0.1'
-e['source_commit']=b['source_commit'];e['description']='Private synthetic FC03 lab test only; not official release'
+e.pop('installer_commit');e['image_id']=b['image_id'];e['image_archive_sha256']=b['image_archive_sha256'];e['image_platform']='linux/amd64';e['version']='0.0.2'
+e['source_commit']=b['source_commit'];e['description']='Private synthetic FC04 lab test only; not official release'
 e['env']+=['MODBUS_DIRECT_NATIVE_ADDRESS=http://encore-api:14000','MODBUS_DIRECT_NATIVE_TENANTS='+owner['native_tenant']]
 assert e['env_from_stack']['MODBUS_DIRECT_ALLOWED_TARGETS']=='TP_MODBUS_DIRECT_ALLOWED_TARGETS' and not any(k in e for k in ('image_ref','image_tag','repository','delivery'))
 json.dump(e,open(sys.argv[1],'w'))
@@ -172,4 +187,4 @@ CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["cid"])' "$
 step exact-synthetic-restart docker restart "$CID"
 expected_ip=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["source"])' "$BASE/private/peer-fence.json"); if [[ "$(docker inspect "$CID" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')" != "$expected_ip" ]]; then docker stop "$CID" >/dev/null; exit 2; fi
 step disabled-quiet-after-restart python3 "$CI/owner-lifecycle.py" quiet
-note 'PASS private synthetic FC03 native opt-in platform lifecycle only; no real device/public artifact/default change'
+note 'PASS private synthetic FC04 native opt-in platform lifecycle only; no real device/public artifact/default change'

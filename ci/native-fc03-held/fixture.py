@@ -1,8 +1,7 @@
-"""Disposable FC03-only synthetic fixture, no controls/write functions or external calls."""
+"""Disposable exact single-function FC03 or FC04 synthetic fixture, no controls/write functions or external calls."""
 import argparse,json,os,pathlib,re,socketserver,struct,threading
 from preflight import EXPECTED
 UNIT,ADDRESS,QUANTITY=7,10,1
-REQUEST=struct.pack(">BBHH",UNIT,3,ADDRESS,QUANTITY)
 def exact(sock,n):
  data=bytearray()
  while len(data)<n:
@@ -15,10 +14,12 @@ def exact(sock,n):
 class Fixture(socketserver.ThreadingTCPServer):
  allow_reuse_address=False
  daemon_threads=True
- def __init__(self,address=("127.0.0.1",0),private_dir=None):
+ def __init__(self,address=("127.0.0.1",0),private_dir=None,function=3):
   # Loopback is offline regression only. Fixed private address is the sole
   # future container mode; never bind wildcard, public or arbitrary host.
   if address!=("127.0.0.1",0) and address!=("172.31.219.80",15020):raise ValueError("unexpected fixture listen address")
+  if type(function) is not int or function not in (3,4):raise ValueError("unsupported fixture function")
+  self.function=function;self.request_bytes=struct.pack(">BBHH",UNIT,function,ADDRESS,QUANTITY)
   self.lock=threading.Lock();self.data={"read_count":0,"reject_count":0,"value":123}
   self.private_dir=private_dir
   super().__init__(address,Handler)
@@ -54,17 +55,17 @@ class Handler(socketserver.BaseRequestHandler):
    except (OSError,ValueError):self.server.reject();return
    try:
     tx,proto,n=struct.unpack(">HHH",header)
-    if proto!=0 or n!=6 or exact(self.request,6)!=REQUEST:raise ValueError("not exact FC03 fixture request")
+    if proto!=0 or n!=6 or exact(self.request,6)!=self.server.request_bytes:raise ValueError("not exact fixture request")
     value=self.server.sample()
-    self.request.sendall(struct.pack(">HHHBBBH",tx,0,5,UNIT,3,2,value))
+    self.request.sendall(struct.pack(">HHHBBBH",tx,0,5,UNIT,self.server.function,2,value))
    except (EOFError,OSError,ValueError):self.server.reject();return
 def main():
- p=argparse.ArgumentParser();p.add_argument("--disposable-project");p.add_argument("--private-dir",type=pathlib.Path);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument("--disposable-project");p.add_argument("--private-dir",type=pathlib.Path);p.add_argument("--function",type=int,choices=(3,4),required=True);a=p.parse_args()
  # Future disposable container only; no published port. Owner orchestration
  # must independently fence network/peer; this CLI does not prove that fence.
  if not a.disposable_project or not re.fullmatch("tp819-ci-[0-9]+-[0-9]+",a.disposable_project) or os.environ.get("TP819_PROJECT")!=a.disposable_project:raise SystemExit("HOLD fixture requires dedicated reviewed project")
  if not a.private_dir or not a.private_dir.is_absolute() or a.private_dir.is_symlink() or not a.private_dir.is_dir() or a.private_dir.stat().st_mode&0o077:raise SystemExit("HOLD fixture requires owner-only state directory")
  if not (a.private_dir/"value.json").is_file() or (a.private_dir/"value.json").is_symlink():raise SystemExit("HOLD fixture value absent")
  if (a.private_dir/"counters.json").exists():raise SystemExit("HOLD fixture must start fresh")
- with Fixture(("172.31.219.80",15020),a.private_dir) as fixture:fixture.serve_forever()
+ with Fixture(("172.31.219.80",15020),a.private_dir,function=a.function) as fixture:fixture.serve_forever()
 if __name__=="__main__":main()
