@@ -20,6 +20,9 @@ step(){ STAGE="$1"; shift; note "START $STAGE"; if "$@" > "$BASE/private/$STAGE.
  if [[ "$STAGE" == native-component-migration-readback ]];then
   grep -E '^FAIL NATIVE MIGRATION GATE (empty-devices|empty-provider-catalog|no-duplicate-installer-ledger|metadata42-ledger|component-ledger-present|native-binding-ledger-size|identity-ledger-size|shipped-(26|27|31)-source|component-ledger-(26|27|31)|native-model-columns|native-model-constraints|market-binding-table|reservation-columns|reservation-constraints|identity-fence|empty-reservations)$' "$BASE/private/$STAGE.log" >> "$E" || true
  fi
+ if [[ "$STAGE" == actual-bind ]];then
+  grep -E '^(START|PASS|FAIL) BIND GATE (zero-prebind-wire|create-model|publish-model|create-template|create-inactive-device|inactive-wire-quiet|foreign-detail-denial|owner-inactive-readback|foreign-activation-denial|owner-activation-receipt|stock-operation-readback|actual-active-device-readback|actual-community-projection)$' "$BASE/private/$STAGE.log" >> "$E" || true
+ fi
  return "$rc"
  fi; }
 finish(){

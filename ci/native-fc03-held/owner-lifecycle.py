@@ -1,6 +1,7 @@
 """Exact owner lifecycle in dedicated GitHub-hosted lab. No direct seed/ACK/write command.
 Only actual managed plugin can create configuration application receipt."""
 import datetime as dt, hashlib, json, os, pathlib, re, runpy, subprocess, sys, time, uuid
+from contextlib import contextmanager
 from preflight import runtime_guard,normalized,EXPECTED
 from owner_contract import *
 runtime_guard()
@@ -66,27 +67,43 @@ if phase=='install':
  save({'iid':iid,'cid':cid})
  print('PASS GATE managed exact private image actual native identity and rootless isolated runtime')
 elif phase=='bind':
- st=load();assert read_count()==0;assert_quiet();assert read_count()==0
+ @contextmanager
+ def bind_gate(label):
+  print('START BIND GATE '+label,flush=True)
+  try:yield
+  except (Exception,SystemExit):
+   print('FAIL BIND GATE '+label,flush=True)
+   raise SystemExit(1) from None
+  print('PASS BIND GATE '+label,flush=True)
+ with bind_gate('zero-prebind-wire'):
+  st=load();assert read_count()==0;assert_quiet();assert read_count()==0
  name='tp819-fc03-lab'
- created=native('POST','/api/v2/thing-model-commands/create',model_request(name),headers=key())
- published=native('POST','/api/v2/thing-model-commands/publish',publish_request(created),headers=key())
- _,_,response=native('POST','/api/v2/device-access-templates',template_request(name,published,provider,digest,'0.0.1'),expect=(200,201),headers=key(),raw_response=True)
- template=envelope(response)
- _,_,response=native('POST','/api/v2/devices',device_request(name,template,raw),expect=(200,201),headers=key(),raw_response=True)
- device=envelope(response);did=inactive_device(device,raw,template['id'])
- st.update({'device':did,'template':template['id'],'model':published['modelID']});save(st)
- assert read_count()==0;assert_quiet()
- assert native('GET','/api/v2/devices/'+did,token=foreign,expect=(403,404),raw_response=True)[0] in (403,404)
- d=get('/api/v2/devices/'+did)
- assert inactive_device(d,raw,template['id'])==did
- # Foreign activation must not create any application or wire read.
- native('POST','/api/v2/devices/'+did+'/activations',activation_request(d,raw,did),token=foreign,expect=(403,404),headers=key(),raw_response=True)
- assert read_count()==0
- status,h,body=native('POST','/api/v2/devices/'+did+'/activations',activation_request(d,raw,did),expect=202,headers=key(),raw_response=True)
- op=operation_id(status,h.get('Location') or h.get('location'),body,raw,did);st['operation']=op;save(st)
- # Receipt-driven Community projection precedes scoped grant. While it is
- # pending, the real stock watcher may refresh periodically; it cannot
- # synthesize an application ACK or a scope before a legitimate projection.
+ with bind_gate('create-model'):
+  created=native('POST','/api/v2/thing-model-commands/create',model_request(name),headers=key())
+ with bind_gate('publish-model'):
+  published=native('POST','/api/v2/thing-model-commands/publish',publish_request(created),headers=key())
+ with bind_gate('create-template'):
+  _,_,response=native('POST','/api/v2/device-access-templates',template_request(name,published,provider,digest,'0.0.1'),expect=(200,201),headers=key(),raw_response=True)
+  template=envelope(response)
+ with bind_gate('create-inactive-device'):
+  _,_,response=native('POST','/api/v2/devices',device_request(name,template,raw),expect=(200,201),headers=key(),raw_response=True)
+  device=envelope(response);did=inactive_device(device,raw,template['id'])
+  st.update({'device':did,'template':template['id'],'model':published['modelID']});save(st)
+ with bind_gate('inactive-wire-quiet'):
+  assert read_count()==0;assert_quiet();assert read_count()==0
+ with bind_gate('foreign-detail-denial'):
+  assert native('GET','/api/v2/devices/'+did,token=foreign,expect=(403,404),raw_response=True)[0] in (403,404)
+ with bind_gate('owner-inactive-readback'):
+  d=get('/api/v2/devices/'+did)
+  assert inactive_device(d,raw,template['id'])==did
+ with bind_gate('foreign-activation-denial'):
+  native('POST','/api/v2/devices/'+did+'/activations',activation_request(d,raw,did),token=foreign,expect=(403,404),headers=key(),raw_response=True)
+  assert read_count()==0
+ with bind_gate('owner-activation-receipt'):
+  status,h,body=native('POST','/api/v2/devices/'+did+'/activations',activation_request(d,raw,did),expect=202,headers=key(),raw_response=True)
+  op=operation_id(status,h.get('Location') or h.get('location'),body,raw,did);st['operation']=op;save(st)
+ # The official frontend Nginx v1.4.10 currently does not route metadata-operations
+ # to Encore. Keep the genuine stock owner path; do not bypass this platform gap.
  last_refresh=[0.0]
  def accepted():
   if time.monotonic()-last_refresh[0]>=10:
@@ -95,10 +112,12 @@ elif phase=='bind':
   x=get('/api/v2/metadata-operations/'+op)
   if x.get('state')=='failed':raise SystemExit('HOLD actual activation operation failed')
   return x if x.get('state')=='succeeded' else None
- x=wait('native application receipt',accepted,180)
- active_after_receipt(x,get('/api/v2/devices/'+did),raw,did,op)
- # This runtime projection can be created only by actual application receipt.
- assert ro_sql('ThingsPanel',f"SELECT count(*) FROM devices WHERE id='{ident(did)}' AND tenant_id='{raw}' AND activate_flag='active' AND additional_info->>'nativePluginDeployment'='{project}'")=='1'
+ with bind_gate('stock-operation-readback'):
+  x=wait('native application receipt',accepted,180)
+ with bind_gate('actual-active-device-readback'):
+  active_after_receipt(x,get('/api/v2/devices/'+did),raw,did,op)
+ with bind_gate('actual-community-projection'):
+  assert ro_sql('ThingsPanel',f"SELECT count(*) FROM devices WHERE id='{ident(did)}' AND tenant_id='{raw}' AND activate_flag='active' AND additional_info->>'nativePluginDeployment'='{project}'")=='1'
  print('PASS GATE zero pre-bind wire foreign denial and actual owner activation application receipt')
 elif phase=='read':
  st=load();did=st['device']
