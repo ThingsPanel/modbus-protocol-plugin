@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/Knetic/govaluate"
 	httpclient "github.com/ThingsPanel/modbus-protocol-plugin/http_client"
 	"github.com/ThingsPanel/modbus-protocol-plugin/modbus"
 	"github.com/ThingsPanel/modbus-protocol-plugin/mqtt"
@@ -34,12 +35,15 @@ func StartDirect(ctx context.Context) {
 		tick := time.NewTicker(10 * time.Second)
 		defer tick.Stop()
 		for {
-			devices, err := httpclient.DirectDevices()
+			devices, err := httpclient.DirectDevicesContext(ctx)
 			encoded, _ := json.Marshal(devices)
 			changed, next := directProjectionChange(previous, string(encoded), err)
 			if !changed {
 				select {
 				case <-ctx.Done():
+					if cancel != nil {
+						cancel()
+					}
 					return
 				case <-tick.C:
 					continue
@@ -54,6 +58,18 @@ func StartDirect(ctx context.Context) {
 				var child context.Context
 				child, cancel = context.WithCancel(ctx)
 				for _, d := range devices {
+					if d.Application != nil {
+						// Never acknowledge a partially validated native configuration.
+						raws, err := prepareNativeDirect(d)
+						if err != nil {
+							logrus.Warn("native direct configuration rejected")
+							continue
+						}
+						for _, raw := range raws {
+							go directWorker(child, d, raw, &targets)
+						}
+						continue
+					}
 					for _, m := range d.Template.Commands {
 						raw, e := parseDirectCommand(m)
 						if e != nil {
@@ -68,6 +84,9 @@ func StartDirect(ctx context.Context) {
 			}
 			select {
 			case <-ctx.Done():
+				if cancel != nil {
+					cancel()
+				}
 				return
 			case <-tick.C:
 			}
@@ -131,25 +150,148 @@ func validateDirectRead(d httpclient.DirectDevice, raw *tpconfig.CommandRaw) err
 	return validateDirectLayout(raw)
 }
 
-func directWorker(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.CommandRaw, targets *directTargetGates) {
-	if err := validateDirectRead(d, raw); err != nil || raw.Interval < 1 || raw.Interval > 86400 {
-		return
+func directTargetAllowed(d httpclient.DirectDevice) bool {
+	ip := net.ParseIP(d.Host)
+	if ip == nil || !ip.IsPrivate() {
+		return false
 	}
-
-	// Only explicit private IP targets from the authenticated projection.
-	allowed := false
 	for _, target := range strings.Split(os.Getenv("MODBUS_DIRECT_ALLOWED_TARGETS"), ",") {
 		if strings.TrimSpace(target) == net.JoinHostPort(d.Host, strconv.Itoa(d.Port)) {
-			allowed = true
+			return true
 		}
 	}
-	if !allowed {
+	return false
+}
+func prepareNativeDirect(d httpclient.DirectDevice) ([]*tpconfig.CommandRaw, error) {
+	if d.Application == nil || !directTargetAllowed(d) || len(d.Template.Commands) < 1 || len(d.Template.Commands) > 64 {
+		return nil, fmt.Errorf("native direct scope rejected")
+	}
+	var raws []*tpconfig.CommandRaw
+	identifiers := map[string]bool{}
+	for _, m := range d.Template.Commands {
+		for k := range m {
+			switch k {
+			case "FunctionCode", "StartingAddress", "Quantity", "Interval", "Endianess", "DataType", "DataIdentifierListStr", "EquationListStr", "DecimalPlacesListStr":
+			default:
+				return nil, fmt.Errorf("unknown native direct command field")
+			}
+		}
+		for _, k := range []string{"EquationListStr", "DecimalPlacesListStr"} {
+			if v, ok := m[k]; ok {
+				if _, ok = v.(string); !ok {
+					return nil, fmt.Errorf("invalid native direct transform")
+				}
+			}
+		}
+		r, e := parseDirectCommand(m)
+		if e != nil {
+			return nil, e
+		}
+		if e = validateDirectRead(d, r); e != nil {
+			return nil, e
+		}
+		if e = validateNativeTransform(r); e != nil {
+			return nil, e
+		}
+		for _, id := range strings.Split(r.DataIdetifierListStr, ",") {
+			id = strings.TrimSpace(id)
+			if identifiers[id] {
+				return nil, fmt.Errorf("duplicate native direct identifier across commands")
+			}
+			identifiers[id] = true
+		}
+		raws = append(raws, r)
+	}
+	return raws, nil
+}
+
+func validateNativeTransform(r *tpconfig.CommandRaw) error {
+	ids := map[string]bool{}
+	for _, i := range strings.Split(r.DataIdetifierListStr, ",") {
+		ids[strings.TrimSpace(i)] = true
+	}
+	if r.EquationListStr != "" {
+		equations := strings.Split(r.EquationListStr, ",")
+		if len(equations) > len(ids) {
+			return fmt.Errorf("native direct equation count mismatch")
+		}
+		for _, equation := range equations {
+			if len(equation) > 1024 {
+				return fmt.Errorf("native direct equation too long")
+			}
+			expression, e := govaluate.NewEvaluableExpression(equation)
+			if e != nil {
+				return fmt.Errorf("invalid native direct equation")
+			}
+			for _, v := range expression.Vars() {
+				if !ids[v] {
+					return fmt.Errorf("unknown native direct equation variable")
+				}
+			}
+		}
+	}
+	if r.DecimalPlacesListStr != "" {
+		places := strings.Split(r.DecimalPlacesListStr, ",")
+		if len(places) > len(ids) {
+			return fmt.Errorf("native direct decimal count mismatch")
+		}
+		for _, p := range places {
+			n, e := strconv.Atoi(strings.TrimSpace(p))
+			if e != nil || n < 0 || n > 15 {
+				return fmt.Errorf("invalid native direct decimal places")
+			}
+		}
+	}
+	return nil
+}
+
+// Read only between two current, installation-bound application receipts.
+// No result is returned to the publisher when authorization changes in flight.
+func authorizedDirectRead(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.CommandRaw, confirm func(context.Context, httpclient.DirectDevice) error, read func(context.Context, httpclient.DirectDevice, *tpconfig.CommandRaw) (map[string]interface{}, error)) (map[string]interface{}, error) {
+	if d.Application != nil {
+		raws, e := prepareNativeDirect(d)
+		if e != nil {
+			return nil, e
+		}
+		found := false
+		for _, r := range raws {
+			if raw != nil && *r == *raw {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("native direct command not in current configuration")
+		}
+		if e := confirm(ctx, d); e != nil {
+			return nil, e
+		}
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	values, e := read(ctx, d, raw)
+	if e != nil {
+		return nil, e
+	}
+	if d.Application != nil {
+		if !directTargetAllowed(d) {
+			return nil, fmt.Errorf("native direct scope revoked")
+		}
+		if e := confirm(ctx, d); e != nil {
+			return nil, e
+		}
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	return values, nil
+}
+func directWorker(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.CommandRaw, targets *directTargetGates) {
+	if err := validateDirectRead(d, raw); err != nil || raw.Interval < 1 || raw.Interval > 86400 || !directTargetAllowed(d) {
 		return
 	}
 	ip := net.ParseIP(d.Host)
-	if ip == nil || !ip.IsPrivate() {
-		return
-	}
 	tick := time.NewTicker(time.Duration(raw.Interval) * time.Second)
 	defer tick.Stop()
 	for {
@@ -159,7 +301,7 @@ func directWorker(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.
 		default:
 		}
 		values, err := targets.with(ctx, net.JoinHostPort(ip.String(), strconv.Itoa(d.Port)), func() (map[string]interface{}, error) {
-			return readDirect(ctx, d, raw)
+			return authorizedDirectRead(ctx, d, raw, httpclient.ConfirmDirectDevice, readDirect)
 		})
 		if err == nil {
 			select {
@@ -169,7 +311,11 @@ func directWorker(ctx context.Context, d httpclient.DirectDevice, raw *tpconfig.
 				_ = mqtt.PublishDeviceTelemetry(d.ID, values)
 			}
 		} else {
-			logrus.Warnf("direct device %s: %v", d.ID, err)
+			if d.Application != nil {
+				logrus.Warn("native direct sample rejected")
+			} else {
+				logrus.Warnf("direct device %s: %v", d.ID, err)
+			}
 		}
 		select {
 		case <-ctx.Done():

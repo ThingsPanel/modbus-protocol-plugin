@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,11 +36,15 @@ func newManagedPlatform(address, token string) (*managedPlatform, error) {
 }
 
 func (p *managedPlatform) post(path string, request, response any) error {
+	return p.postContext(context.Background(), path, request, response)
+}
+
+func (p *managedPlatform) postContext(ctx context.Context, path string, request, response any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, p.origin+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.origin+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -53,5 +58,9 @@ func (p *managedPlatform) post(path string, request, response any) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("managed platform returned HTTP %d", res.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(response)
+	body, err = io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	if err != nil || len(body) > 8<<20 {
+		return errors.New("invalid managed response size")
+	}
+	return json.Unmarshal(body, response)
 }
