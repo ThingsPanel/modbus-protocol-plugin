@@ -170,12 +170,18 @@ func TestDirectTargetGatesSerializeAndCancel(t *testing.T) {
 		go func() { defer wg.Done(); _, _ = g.with(context.Background(), "127.0.0.1:502", read) }()
 	}
 	// A different endpoint remains independent while the first is held.
-	done := make(chan struct{})
+	// Signal only after with has returned and its deferred map cleanup has
+	// completed. A signal from inside the read races with the leak assertion.
+	done := make(chan error, 1)
 	go func() {
-		_, _ = g.with(context.Background(), "127.0.0.2:502", func() (map[string]interface{}, error) { close(done); return nil, nil })
+		_, err := g.with(context.Background(), "127.0.0.2:502", func() (map[string]interface{}, error) { return nil, nil })
+		done <- err
 	}()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("unrelated target blocked")
 	}
@@ -200,7 +206,10 @@ func TestDirectTargetGatesSerializeAndCancel(t *testing.T) {
 	if max.Load() != 1 {
 		t.Fatalf("same target concurrent reads: %d", max.Load())
 	}
-	if len(g.active) != 0 {
+	g.mu.Lock()
+	remaining := len(g.active)
+	g.mu.Unlock()
+	if remaining != 0 {
 		t.Fatal("target gates leaked")
 	}
 }
