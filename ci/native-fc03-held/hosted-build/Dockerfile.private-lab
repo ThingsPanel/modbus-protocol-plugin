@@ -1,0 +1,21 @@
+# Private local test only; based on reviewed managed Dockerfile. No registry push.
+FROM docker.io/library/golang@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS build
+WORKDIR /src/modbus
+COPY modbus/ /src/modbus/
+COPY sdk/ /src/sdk/
+COPY notices/ /runtime-licenses/modules/
+ENV GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -trimpath -o /out/tp-plugin-modbus .
+RUN set -eu; g="$(go env GOROOT)"; mkdir -p /runtime-licenses/go-toolchain; cp "$g/LICENSE" "$g/PATENTS" /runtime-licenses/go-toolchain/; go version > /runtime-licenses/go-version.txt; (cd "$g/src"; if [ -d vendor ]; then find vendor -type f \( -name LICENSE -o -name LICENSE.txt -o -name NOTICE -o -name NOTICE.md -o -name NOTICE.txt -o -name PATENTS -o -name COPYING \) | LC_ALL=C sort; fi; if [ -f crypto/internal/boring/LICENSE ]; then printf '%s\n' crypto/internal/boring/LICENSE; fi) | while IFS= read -r n; do mkdir -p "/runtime-licenses/go-toolchain/$(dirname "$n")"; cp "$g/src/$n" "/runtime-licenses/go-toolchain/$n"; done; find /runtime-licenses -type d -exec chmod 0755 {} +; find /runtime-licenses -type f -exec chmod 0644 {} +
+FROM docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+COPY runtime-apks/ca-certificates-20261020-r0.apk /tmp/ca-certificates.apk
+RUN apk verify /tmp/ca-certificates.apk && apk add --no-network --no-cache /tmp/ca-certificates.apk && rm /tmp/ca-certificates.apk
+WORKDIR /app
+COPY --from=build /out/tp-plugin-modbus /app/tp-plugin-modbus
+COPY modbus/configs/managed.yaml /app/config.yaml
+COPY modbus/form_config.json modbus/form_voucher.json modbus/form_voucher_type.json /app/
+COPY --from=build /runtime-licenses /licenses
+RUN apk --no-network info -v > /licenses/alpine-package-inventory.txt && chmod 0644 /licenses/alpine-package-inventory.txt
+USER 65534:65534
+EXPOSE 1502 1503
+ENTRYPOINT ["/app/tp-plugin-modbus"]
