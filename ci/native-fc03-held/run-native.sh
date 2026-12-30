@@ -61,7 +61,7 @@ PY
  exit "$rc"
 }
 trap finish EXIT
-note 'Private CI only: actual local AMD64 Modbus FC04 fixture; no release, distribution, real hardware or stock-default opt-in claim'
+note 'Private CI only: actual local AMD64 Modbus mixed FC03/FC04 fixture; no release, distribution, real hardware or stock-default opt-in claim'
 step private-candidate-build bash "$CI/hosted-build/build-private.sh"
 DIGEST=$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["fixture_semver"]=="0.0.2";print(d["local_provider_artifact_digest"])' "$TP819_BUILD_RESULT")
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -145,10 +145,10 @@ iptables -I DOCKER-USER -s 172.31.219.0/24 ! -d 172.31.219.0/24 -m comment --com
 touch "$BASE/private/egress-gate"
 iptables -C DOCKER-USER -s 172.31.219.0/24 ! -d 172.31.219.0/24 -m comment --comment "$TP819_PROJECT-modbus-only" -j REJECT
 mkdir -m700 "$BASE/private/fixture"
-printf '123' > "$BASE/private/fixture/value.json";chmod 600 "$BASE/private/fixture/value.json"
+printf '{"3":123,"4":789}' > "$BASE/private/fixture/value.json";chmod 600 "$BASE/private/fixture/value.json"
 chown -R 65534:65534 "$BASE/private/fixture"
 step fixture-image docker pull --platform linux/amd64 python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
-step fixture-start docker run -d --name "$TP819_PROJECT-simulator" --network "$TP819_PROJECT"_thingspanel_network --ip 172.31.219.80 --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges -e TP819_PROJECT="$TP819_PROJECT" --mount "type=bind,src=$CI,dst=/code,readonly" --mount "type=bind,src=$BASE/private/fixture,dst=/fixture" python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc python -B /code/fixture.py --disposable-project "$TP819_PROJECT" --private-dir /fixture --function 4
+step fixture-start docker run -d --name "$TP819_PROJECT-simulator" --network "$TP819_PROJECT"_thingspanel_network --ip 172.31.219.80 --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges -e TP819_PROJECT="$TP819_PROJECT" --mount "type=bind,src=$CI,dst=/code,readonly" --mount "type=bind,src=$BASE/private/fixture,dst=/fixture" python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc python -B /code/fixture.py --disposable-project "$TP819_PROJECT" --private-dir /fixture --mixed
 # Actual pinned stock Agent; only private test catalog and ephemeral signer, never official signature.
 STAGE=lab-catalog
 python3 - "$BASE/private/catalog-entry.json" <<'PY'
@@ -159,7 +159,7 @@ owner=json.load(open(os.environ['TP819_LAB_PRIVATE_DIR']+'/private-role/owners.p
 allowed={'description','display_name','entrypoint','env','env_from_stack','health','id','identity','image_archive_sha256','image_id','image_platform','installer_commit','kind','platform','source_commit','version'}
 assert set(e)==allowed and e['entrypoint']=='/app/tp-plugin-modbus' and e['platform']['service_identifier']=='MODBUS'
 e.pop('installer_commit');e['image_id']=b['image_id'];e['image_archive_sha256']=b['image_archive_sha256'];e['image_platform']='linux/amd64';e['version']='0.0.2'
-e['source_commit']=b['source_commit'];e['description']='Private synthetic FC04 lab test only; not official release'
+e['source_commit']=b['source_commit'];e['description']='Private synthetic mixed FC03/FC04 lab test only; not official release'
 e['env']+=['MODBUS_DIRECT_NATIVE_ADDRESS=http://encore-api:14000','MODBUS_DIRECT_NATIVE_TENANTS='+owner['native_tenant']]
 assert e['env_from_stack']['MODBUS_DIRECT_ALLOWED_TARGETS']=='TP_MODBUS_DIRECT_ALLOWED_TARGETS' and not any(k in e for k in ('image_ref','image_tag','repository','delivery'))
 json.dump(e,open(sys.argv[1],'w'))
@@ -187,4 +187,4 @@ CID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["cid"])' "$
 step exact-synthetic-restart docker restart "$CID"
 expected_ip=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["source"])' "$BASE/private/peer-fence.json"); if [[ "$(docker inspect "$CID" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')" != "$expected_ip" ]]; then docker stop "$CID" >/dev/null; exit 2; fi
 step disabled-quiet-after-restart python3 "$CI/owner-lifecycle.py" quiet
-note 'PASS private synthetic FC04 native opt-in platform lifecycle only; no real device/public artifact/default change'
+note 'PASS private synthetic mixed FC03/FC04 native opt-in platform lifecycle only; no real device/public artifact/default change'

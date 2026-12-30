@@ -1,4 +1,4 @@
-name: Native Modbus FC04 private synthetic acceptance (review only)
+name: Native Modbus mixed FC03 FC04 private synthetic acceptance (review only)
 on:
   push:
     branches: [sam/tp819-modbus-direct-fc04]
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: native-fc04-sanitized-receipt
+          name: native-mixed-fc03-fc04-sanitized-receipt
           path: ${{ runner.temp }}/tp819-ci-${{ github.run_id }}-${{ github.run_attempt }}-receipt/acceptance.txt
           if-no-files-found: warn
           retention-days: 3

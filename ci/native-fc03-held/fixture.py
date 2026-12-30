@@ -1,4 +1,4 @@
-"""Disposable exact single-function FC03 or FC04 synthetic fixture, no controls/write functions or external calls."""
+"""Disposable exact FC03/FC04 single or mixed synthetic fixture, no controls/write functions or external calls."""
 import argparse,json,os,pathlib,re,socketserver,struct,threading
 from preflight import EXPECTED
 UNIT,ADDRESS,QUANTITY=7,10,1
@@ -18,9 +18,10 @@ class Fixture(socketserver.ThreadingTCPServer):
   # Loopback is offline regression only. Fixed private address is the sole
   # future container mode; never bind wildcard, public or arbitrary host.
   if address!=("127.0.0.1",0) and address!=("172.31.219.80",15020):raise ValueError("unexpected fixture listen address")
-  if type(function) is not int or function not in (3,4):raise ValueError("unsupported fixture function")
-  self.function=function;self.request_bytes=struct.pack(">BBHH",UNIT,function,ADDRESS,QUANTITY)
+  if function is not None and (type(function) is not int or function not in (3,4)):raise ValueError("unsupported fixture function")
+  self.function=function;self.functions=(3,4) if function is None else (function,)
   self.lock=threading.Lock();self.data={"read_count":0,"reject_count":0,"value":123}
+  if function is None:self.data={"read_count":0,"reject_count":0,"counts":{"3":0,"4":0},"values":{"3":123,"4":789}}
   self.private_dir=private_dir
   super().__init__(address,Handler)
   self._persist()
@@ -30,19 +31,29 @@ class Fixture(socketserver.ThreadingTCPServer):
    fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
    with os.fdopen(fd,"w") as f:json.dump(self.data,f);f.flush();os.fsync(f.fileno())
    os.replace(tmp,final)
- def sample(self):
+ def sample(self,function):
   with self.lock:
    if self.private_dir:
     p=self.private_dir/"value.json"
     fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
     with os.fdopen(fd) as f:value=json.load(f)
-    if type(value) is not int or not 0<=value<=65535:raise ValueError("uint16 fixture value")
-    self.data["value"]=value
+    if self.function is None:
+     if not isinstance(value,dict) or set(value)!={"3","4"} or any(type(v) is not int or not 0<=v<=65535 for v in value.values()):raise ValueError("uint16 mixed fixture values")
+     self.data["values"]=value
+    else:
+     if type(value) is not int or not 0<=value<=65535:raise ValueError("uint16 fixture value")
+     self.data["value"]=value
    self.data["read_count"]+=1
-   value=self.data["value"];self._persist();return value
+   if self.function is None:
+    self.data["counts"][str(function)]+=1;value=self.data["values"][str(function)]
+   else:value=self.data["value"]
+   self._persist();return value
  def set_offline_value(self,value):
-  if self.private_dir is not None or type(value) is not int or not 0<=value<=65535:raise ValueError("offline-only uint16")
+  if self.private_dir is not None or self.function is None or type(value) is not int or not 0<=value<=65535:raise ValueError("offline-only uint16")
   with self.lock:self.data["value"]=value
+ def set_offline_mixed(self,values):
+  if self.private_dir is not None or self.function is not None or set(values)!={"3","4"} or any(type(v) is not int or not 0<=v<=65535 for v in values.values()):raise ValueError("offline-only mixed uint16")
+  with self.lock:self.data["values"]=dict(values)
  def reject(self):
   with self.lock:self.data["reject_count"]+=1;self._persist()
 class Handler(socketserver.BaseRequestHandler):
@@ -55,12 +66,14 @@ class Handler(socketserver.BaseRequestHandler):
    except (OSError,ValueError):self.server.reject();return
    try:
     tx,proto,n=struct.unpack(">HHH",header)
-    if proto!=0 or n!=6 or exact(self.request,6)!=self.server.request_bytes:raise ValueError("not exact fixture request")
-    value=self.server.sample()
-    self.request.sendall(struct.pack(">HHHBBBH",tx,0,5,UNIT,self.server.function,2,value))
+    if proto!=0 or n!=6:raise ValueError("not exact MBAP")
+    unit,function,address,quantity=struct.unpack(">BBHH",exact(self.request,6))
+    if (unit,address,quantity)!=(UNIT,ADDRESS,QUANTITY) or function not in self.server.functions:raise ValueError("not exact fixture request")
+    value=self.server.sample(function)
+    self.request.sendall(struct.pack(">HHHBBBH",tx,0,5,UNIT,function,2,value))
    except (EOFError,OSError,ValueError):self.server.reject();return
 def main():
- p=argparse.ArgumentParser();p.add_argument("--disposable-project");p.add_argument("--private-dir",type=pathlib.Path);p.add_argument("--function",type=int,choices=(3,4),required=True);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument("--disposable-project");p.add_argument("--private-dir",type=pathlib.Path);g=p.add_mutually_exclusive_group(required=True);g.add_argument("--function",type=int,choices=(3,4));g.add_argument("--mixed",action="store_true");a=p.parse_args()
  # Future disposable container only; no published port. Owner orchestration
  # must independently fence network/peer; this CLI does not prove that fence.
  if not a.disposable_project or not re.fullmatch("tp819-ci-[0-9]+-[0-9]+",a.disposable_project) or os.environ.get("TP819_PROJECT")!=a.disposable_project:raise SystemExit("HOLD fixture requires dedicated reviewed project")

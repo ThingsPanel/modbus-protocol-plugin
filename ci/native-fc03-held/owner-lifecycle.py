@@ -32,11 +32,13 @@ def wait(label,fn,seconds=120):
   if result:return result
   time.sleep(2)
  raise SystemExit('HOLD '+label+' timed out')
-def read_count():
+def read_counts():
  data=json.loads(counters.read_text());assert data['reject_count']==0,'unexpected fixture function/range or malformed traffic'
- return data['read_count']
+ counts=data['counts'];assert set(counts)=={'3','4'} and all(type(v) is int and v>=0 for v in counts.values()) and sum(counts.values())==data['read_count']
+ return counts
+def read_count():return sum(read_counts().values())
 def assert_quiet(seconds=15):
- prior=read_count();time.sleep(seconds);assert read_count()==prior
+ prior=read_counts();time.sleep(seconds);assert read_counts()==prior
 def ro_sql(db,statement):
  # Only read-only verification from actual lab-owned database, no plugin identity seed/ACK.
  p=subprocess.run(['docker','compose','exec','-T','postgres','psql','-X','-qAt','-U','postgres','-d',db,'-v','ON_ERROR_STOP=1'],input=('BEGIN READ ONLY;\n'+statement+';\nCOMMIT;').encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True,timeout=20)
@@ -79,13 +81,13 @@ elif phase=='bind':
   print('PASS BIND GATE '+label,flush=True)
  with bind_gate('zero-prebind-wire'):
   st=load();assert read_count()==0;assert_quiet();assert read_count()==0
- name='tp819-fc04-lab'
+ name='tp819-mixed-lab'
  with bind_gate('create-model'):
-  created=native('POST','/api/v2/thing-model-commands/create',model_request(name),headers=key())
+  created=native('POST','/api/v2/thing-model-commands/create',mixed_model_request(name),headers=key())
  with bind_gate('publish-model'):
   published=native('POST','/api/v2/thing-model-commands/publish',publish_request(created),headers=key())
  with bind_gate('create-template'):
-  _,_,response=native('POST','/api/v2/device-access-templates',template_request(name,published,provider,digest,'0.0.2',function=4),expect=(200,201),headers=key(),raw_response=True)
+  _,_,response=native('POST','/api/v2/device-access-templates',mixed_template_request(name,published,provider,digest,'0.0.2'),expect=(200,201),headers=key(),raw_response=True)
   template=envelope(response)
  with bind_gate('create-inactive-device'):
   _,_,response=native('POST','/api/v2/devices',device_request(name,template,raw),expect=(200,201),headers=key(),raw_response=True)
@@ -123,25 +125,37 @@ elif phase=='bind':
  print('PASS GATE zero pre-bind wire foreign denial and actual owner activation application receipt')
 elif phase=='read':
  st=load();did=st['device']
- def latest(v):
-  x=get('/api/v2/devices/'+did+'/latest-telemetry')
-  if not isinstance(x,dict) or x.get('value')!=v:return None
-  return observed(x,did,v)
- first=wait('first actual native reading',lambda:latest(123),180)
- assert read_count()>0
- p=base/'fixture/value.json';tmp=p.with_suffix('.tmp');tmp.write_text('456');tmp.chmod(0o600);os.chown(tmp,65534,65534);tmp.replace(p)
- second=wait('second actual native reading',lambda:latest(456),90);assert first!=second
+ # Stock latest-telemetry is only one globally newest row; use the documented
+ # owner current readings page to verify two simultaneous identifiers.
+ current_query={'kind':'telemetry','latestOnly':'true'}
+ path='/api/v2/devices/'+did+'/readings'
+ def latest(expected):
+  x=native('GET',path,query=current_query)
+  try:return mixed_current(x,did,expected)
+  except (KeyError,ValueError,TypeError):return None
+ initial={'holding_value':123,'input_value':789};changed={'holding_value':456,'input_value':1011}
+ first=wait('both actual native current readings',lambda:latest(initial),180)
+ before=read_counts();assert all(v>0 for v in before.values())
+ p=base/'fixture/value.json';tmp=p.with_suffix('.tmp');tmp.write_text(json.dumps({'3':456,'4':1011}));tmp.chmod(0o600);os.chown(tmp,65534,65534);tmp.replace(p)
+ second=wait('both changed actual native current readings',lambda:latest(changed),90)
+ after=read_counts();assert all(after[k]>before[k] for k in before)
+ assert all(second[k]>first[k] for k in first)
  end=dt.datetime.now(dt.timezone.utc);start=end-dt.timedelta(minutes=10)
- q={'kind':'telemetry','identifier':'fixture_reading','from':start.isoformat(),'to':(end+dt.timedelta(seconds=2)).isoformat()}
- def history():
-  status,_,body=native('GET','/api/v2/devices/'+did+'/readings',query=q,raw_response=True)
-  try:return distinct_history(body,did,{123,456})
-  except (KeyError,ValueError):return None
- wait('actual native history',history,90)
+ for identifier in initial:
+  q={'kind':'telemetry','identifier':identifier,'from':start.isoformat(),'to':(end+dt.timedelta(seconds=2)).isoformat()}
+  def history():
+   _,_,body=native('GET',path,query=q,raw_response=True)
+   try:return mixed_history(body,did,{initial[identifier],changed[identifier]},identifier)
+   except (KeyError,ValueError):return None
+  seen=wait('actual native history per identifier',history,90)
+  assert seen[initial[identifier]]<seen[changed[identifier]]
+  native('GET',path,token=foreign,query=q,expect=(403,404),raw_response=True)
+  native('GET',path,token=None,query=q,expect=401,raw_response=True)
  wait('native online state',lambda:get('/api/v2/devices/'+did+'/runtime-state').get('connectivity')=='online',90)
- for route,query in [('latest-telemetry',None),('readings',q),('runtime-state',None)]:
+ for route,query in [('latest-telemetry',None),('readings',current_query),('runtime-state',None)]:
   native('GET','/api/v2/devices/'+did+'/'+route,token=foreign,query=query,expect=(403,404),raw_response=True)
- print('PASS GATE actual distinct FC04 current history connectivity and cross-tenant read denial')
+  native('GET','/api/v2/devices/'+did+'/'+route,token=None,query=query,expect=401,raw_response=True)
+ print('PASS GATE actual mixed FC03 FC04 separate wire counters current history connectivity and owner only')
 elif phase=='disable':
  st=load();did=st['device'];d=get('/api/v2/devices/'+did)
  _,headers,body=native('GET','/api/v2/devices/'+did+'/administrative-state',raw_response=True)
@@ -157,5 +171,5 @@ elif phase=='disable':
 elif phase=='quiet':
  st=load();assert get('/api/v2/devices/'+st['device'])['administrativeState']=='disabled'
  assert_quiet(20)
- print('PASS GATE no renewed FC04 polls after normal scope refresh')
+ print('PASS GATE no renewed mixed FC03 FC04 polls after normal scope refresh')
 else:raise SystemExit('unknown test phase')
