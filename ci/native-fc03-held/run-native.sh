@@ -79,6 +79,25 @@ step actual-role-scope python3 "$CI/verify-roles.py"
 step owner-setup python3 "$CI/owner-api.py" setup
 step native-owner-wiring python3 "$CI/native-optin.py" wiring
 step start-native-optin docker compose up -d --pull never --no-deps --force-recreate --wait --wait-timeout 180 encore-api
+# Independently accepted PR77 (installer main 816648d7); exact one-line overlay
+# on this disposable historical stock frontend only. Never change release/default.
+STAGE=private-stock-receipt-route-overlay
+python3 - "$BASE/private/installer-source" <<'PYROUTE'
+import pathlib, subprocess, sys
+p=pathlib.Path('niginx.conf')
+baseline=subprocess.check_output(['git','-C',sys.argv[1],'show','a2c8b50b8caea78b704056494ee2a0445151c03b:niginx.conf'])
+assert p.read_bytes()==baseline
+old=b'|connection-providers|device-configurations|configurable-devices)(/|$)'
+new=b'|connection-providers|device-configurations|configurable-devices|metadata-operations)(/|$)'
+assert baseline.count(old)==1 and new not in baseline
+# In-place write preserves the exact private bind mount inode.
+p.write_bytes(baseline.replace(old,new))
+PYROUTE
+step private-receipt-route-syntax docker compose exec -T frontend nginx -t
+STAGE=private-receipt-route-mounted-bytes
+actual=$(docker compose exec -T frontend sha256sum /etc/nginx/nginx.conf | awk '{print $1}')
+[[ "$actual" == "$(sha256sum niginx.conf | awk '{print $1}')" ]]
+note 'PASS exact verified PR77 one-line receipt route overlay on disposable stock frontend'
 step restart-native-proxy docker compose restart frontend
 step verify-native-stack python3 config/native/prepare.py --verify
 STAGE=provider-build
