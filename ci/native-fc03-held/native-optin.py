@@ -1,28 +1,23 @@
-"""Explicit native-only opt-in for fresh CI lab, exact stock-shipped official migrations only."""
+"""Native-only opt-in wiring and post-startup migration readback for fresh CI lab."""
 import hashlib,importlib.util,pathlib,sys,subprocess,os,json,yaml
 from preflight import runtime_guard,normalized
 runtime_guard()
 phase=sys.argv[1];d=pathlib.Path(os.environ['TP819_LAB_PRIVATE_DIR']);root=pathlib.Path(os.environ['TP819_LAB_DIR'])
 spec=importlib.util.spec_from_file_location('official_prepare',root/'config/native/prepare.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-if phase=='migrate':
- assert m.sql('ThingsPanel','SELECT count(*) FROM devices')=='0'
- assert m.sql('connector_runtime','SELECT count(*) FROM provider_releases')=='0'
- assert m.sql('ThingsPanel',"SELECT count(*) FROM installer_migrations WHERE component='community-ext' AND version IN (26,31)")=='0'
- assert m.sql('ThingsPanel',"SELECT to_regclass('public.device_id_reservations') IS NULL")=='t'
- assert m.sql('device_metadata',"SELECT checksum FROM installer_migrations WHERE component='device_metadata' AND version=42")=='983e21c3f8389702b705d22a52b7828a1cc9116a3d1ed2e72eab74a8aa162bc4'
- target=d/'migrations';target.mkdir(mode=0o700)
+if phase=='verify-startup':
+ # The official stock prefix has already started and health-checked backend.
+ # Its component migration owner, not installer_migrations, applies 26/27/31.
+ import migration_readback as gate
  ce=pathlib.Path(os.environ['TP819_CE_SOURCE'])
- for n,h in [(26,'88e569c1a60f5a912f94443988747c623e17a0db923cbcc0f38d75ab1989dc9c'),(31,'115b8c9c719acd35210e97fd8d4018488d2eb28a78f769e4734c28d9b2e17913')]:
-  p=target/f'{n}.sql'
-  raw=subprocess.check_output(['docker','run','--rm','--network','none','--read-only','--entrypoint','/bin/cat','registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go@sha256:eb1409e8804845420f634a74c314ffc6debd580e52c19d4e6ce8cb8d8e7b0281',f'/go/src/app/sql/{n}.sql'])
-  assert raw==(ce/'sql'/f'{n}.sql').read_bytes() and hashlib.sha256(raw).hexdigest()==h
-  p.write_bytes(raw);m.apply_migrations('ThingsPanel','community-ext',[p])
-  assert m.sql('ThingsPanel',f"SELECT checksum FROM installer_migrations WHERE component='community-ext' AND version={n}")==h
- assert m.sql('ThingsPanel',"SELECT count(*) FROM information_schema.columns WHERE table_name='device_configs' AND column_name IN ('native_thing_model_id','native_thing_model_snapshot_id','native_thing_model_revision','native_binding_revision')")=='4'
- assert m.sql('ThingsPanel',"SELECT count(*) FROM pg_trigger WHERE tgname='devices_identity_fence' AND NOT tgisinternal AND tgenabled='O'")=='1'
- assert m.sql('ThingsPanel','SELECT count(*) FROM device_id_reservations')=='0'
- print('PASS GATE actual stock missing migrations26/31 opt-in applied exact official source checksums no rows')
+ try:
+  gate.verify_post_startup(m.sql,
+   lambda n:subprocess.check_output(['docker','run','--rm','--pull','never','--network','none','--read-only','--entrypoint','/bin/cat','registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go@sha256:eb1409e8804845420f634a74c314ffc6debd580e52c19d4e6ce8cb8d8e7b0281',f'/go/src/app/sql/{n}.sql'],stderr=subprocess.DEVNULL),
+   lambda n:(ce/'sql'/f'{n}.sql').read_bytes())
+ except gate.MigrationGateError as e:
+  print('FAIL NATIVE MIGRATION GATE '+e.label,flush=True)
+  raise SystemExit(1) from None
+ print('PASS GATE actual official backend startup component migrations exact 26 27 31 and empty lab; no replay')
 elif phase=='wiring':
  owner=json.loads((d/'private-role/owners.private.json').read_text())['owner']
  assert normalized(owner['raw_tenant'])==owner['native_tenant']

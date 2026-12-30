@@ -15,7 +15,13 @@ export TP819_EVIDENCE="$RUNNER_TEMP/$TP819_PROJECT-receipt"
 mkdir -m 700 -p "$TP819_LAB_DIR" "$BASE/private" "$TP819_EVIDENCE"
 E="$TP819_EVIDENCE/acceptance.txt"; : > "$E"; STAGE=initialization
 note(){ printf '%s\n' "$*" | tee -a "$E"; }
-step(){ STAGE="$1"; shift; note "START $STAGE"; "$@" > "$BASE/private/$STAGE.log" 2>&1; note "PASS $STAGE"; grep -E '^PASS GATE [A-Za-z0-9 ,./_-]+$' "$BASE/private/$STAGE.log" >> "$E" || true; }
+step(){ STAGE="$1"; shift; note "START $STAGE"; if "$@" > "$BASE/private/$STAGE.log" 2>&1; then note "PASS $STAGE"; grep -E '^PASS GATE [A-Za-z0-9 ,./_-]+$' "$BASE/private/$STAGE.log" >> "$E" || true; else
+ rc=$?
+ if [[ "$STAGE" == native-component-migration-readback ]];then
+  grep -E '^FAIL NATIVE MIGRATION GATE (empty-devices|empty-provider-catalog|no-duplicate-installer-ledger|metadata42-ledger|component-ledger-present|native-binding-ledger-size|identity-ledger-size|shipped-(26|27|31)-source|component-ledger-(26|27|31)|native-model-columns|native-model-constraints|market-binding-table|reservation-columns|reservation-constraints|identity-fence|empty-reservations)$' "$BASE/private/$STAGE.log" >> "$E" || true
+ fi
+ return "$rc"
+ fi; }
 finish(){
  rc=$?;set +e
  ((rc==0)) || note "FAIL $STAGE exit=$rc; private logs withheld"
@@ -64,7 +70,7 @@ git init -q "$TP819_CE_SOURCE"
 step fetch-official-ce git -C "$TP819_CE_SOURCE" -c credential.helper= -c http.extraHeader= fetch --depth=1 https://github.com/ThingsPanel/thingspanel-backend-community.git 333504939eac3723af937ed5e5171f3ecc3a0dc1
 [[ "$(git -C "$TP819_CE_SOURCE" rev-parse FETCH_HEAD)" == 333504939eac3723af937ed5e5171f3ecc3a0dc1 ]]
 git -C "$TP819_CE_SOURCE" checkout -q --detach FETCH_HEAD
-step native-extra-migrations python3 "$CI/native-optin.py" migrate
+step native-component-migration-readback python3 "$CI/native-optin.py" verify-startup
 step dedicated-roles python3 "$CI/provision-isolated-roles.py" "$BASE/private"
 step actual-role-scope python3 "$CI/verify-roles.py"
 step owner-setup python3 "$CI/owner-api.py" setup
