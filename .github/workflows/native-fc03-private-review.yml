@@ -1,0 +1,48 @@
+name: Native Modbus mixed FC03 FC04 private synthetic acceptance (review only)
+on:
+  push:
+    branches: [sam/tp819-modbus-direct-fc04]
+    paths:
+      - 'ci/native-fc03-held/**'
+      - '.github/workflows/native-fc03-private-review.yml'
+concurrency:
+  group: native-fc03-private-review-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  native-fc03:
+    if: github.repository == 'ThingsPanel/modbus-protocol-plugin' && github.event_name == 'push' && github.ref == 'refs/heads/sam/tp819-modbus-direct-fc04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Private isolated synthetic test
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 -c 'import yaml'
+          sudo env PATH="$PATH" GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_REF="$GITHUB_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_OS="$RUNNER_OS" RUNNER_ARCH="$RUNNER_ARCH" RUNNER_TEMP="$RUNNER_TEMP" bash ci/native-fc03-held/run-native.sh
+      - name: Prepare only sanitized receipt for readback
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          d="$RUNNER_TEMP/tp819-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-receipt"
+          if sudo test -f "$d/acceptance.txt"; then
+            sudo chown "$(id -u):$(id -g)" "$d" "$d/acceptance.txt"
+            chmod 700 "$d"; chmod 600 "$d/acceptance.txt"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-mixed-fc03-fc04-sanitized-receipt
+          path: ${{ runner.temp }}/tp819-ci-${{ github.run_id }}-${{ github.run_attempt }}-receipt/acceptance.txt
+          if-no-files-found: warn
+          retention-days: 3

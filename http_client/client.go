@@ -3,6 +3,7 @@ package httpclient
 import (
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	tpprotocolsdkgo "github.com/ThingsPanel/tp-protocol-sdk-go"
@@ -22,7 +23,16 @@ func Init() error {
 		if err != nil {
 			return err
 		}
+		if err := initNativeDirect(os.Getenv("MODBUS_DIRECT_NATIVE_ADDRESS"), os.Getenv("MODBUS_DIRECT_NATIVE_TENANTS"), viper.GetString("thingspanel.token")); err != nil {
+			return err
+		}
+		if nativeDirect != nil && nativeDirect.platform.origin == managed.origin {
+			return fmt.Errorf("native direct origin must differ from legacy gateway origin")
+		}
 	} else {
+		if os.Getenv("MODBUS_DIRECT_NATIVE_ADDRESS") != "" || os.Getenv("MODBUS_DIRECT_NATIVE_TENANTS") != "" {
+			return fmt.Errorf("native direct requires managed installation")
+		}
 		client = tpprotocolsdkgo.NewClient(addr)
 	}
 	go ServiceHeartbeat1()

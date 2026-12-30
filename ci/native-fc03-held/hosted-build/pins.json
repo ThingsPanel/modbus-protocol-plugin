@@ -1,0 +1,140 @@
+{
+  "alpine_child": "sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+  "alpine_config": "sha256:164b5c6a230f645862b6123e07cf0a67f2f03371696aa82a12ccf3589e87c016",
+  "alpine_index": "sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+  "ca_apk_name": "ca-certificates-20261020-r0.apk",
+  "ca_apk_sha256": "0ff2550833ee3e5ace48fab67147b49f80b77dfe34ab85e5a3ba63b178710d53",
+  "ca_apk_size": 129340,
+  "ca_apk_url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/ca-certificates-20261020-r0.apk",
+  "fixture_semver": "0.0.2",
+  "go_child": "sha256:22fd5e8c283a9b316d354936249e36b061c10f6861331230732988d7c39ad3af",
+  "go_config": "sha256:f20ed8c9bcf7f6b833b53a410c3aae3af8e806e676d3171afd3b7d68d367e21b",
+  "go_index": "sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe",
+  "go_version": "go version go1.26.12 linux/amd64",
+  "module_names": [
+    "github.com/Knetic/govaluate@v3.0.0+incompatible",
+    "github.com/ThingsPanel/modbus-protocol-plugin@",
+    "github.com/ThingsPanel/tp-protocol-sdk-go@v1.1.8",
+    "github.com/eclipse/paho.mqtt.golang@v1.4.3",
+    "github.com/fsnotify/fsnotify@v1.6.0",
+    "github.com/gofrs/uuid@v4.4.0+incompatible",
+    "github.com/gorilla/websocket@v1.5.3",
+    "github.com/hashicorp/hcl@v1.0.0",
+    "github.com/magiconair/properties@v1.8.7",
+    "github.com/mitchellh/mapstructure@v1.5.0",
+    "github.com/pelletier/go-toml/v2@v2.0.8",
+    "github.com/sirupsen/logrus@v1.9.3",
+    "github.com/spf13/afero@v1.9.5",
+    "github.com/spf13/cast@v1.5.1",
+    "github.com/spf13/jwalterweatherman@v1.1.0",
+    "github.com/spf13/pflag@v1.0.5",
+    "github.com/spf13/viper@v1.16.0",
+    "github.com/subosito/gotenv@v1.4.2",
+    "golang.org/x/net@v0.27.0",
+    "golang.org/x/sync@v0.7.0",
+    "golang.org/x/sys@v0.22.0",
+    "golang.org/x/text@v0.16.0",
+    "gopkg.in/ini.v1@v1.67.0",
+    "gopkg.in/yaml.v3@v3.0.1"
+  ],
+  "notice_manifest": {
+    "github.com/Knetic/govaluate@v3.0.0+incompatible": {
+      "LICENSE": "454316e69743fb6796f1ba5f7ec815a06cbdf21a7a9ee5d2aecdea2e17b03059"
+    },
+    "github.com/ThingsPanel/modbus-protocol-plugin@": {
+      "LICENSE": "4691ae29626cb29c623b497d2d7a727b4520d9a44c577053fec315e241ecfe04"
+    },
+    "github.com/ThingsPanel/tp-protocol-sdk-go@v1.1.8": {
+      "LICENSE": "20b067f86de375aae6db0f283ab2e65de24d537733b89bd58432c101259d84cf"
+    },
+    "github.com/eclipse/paho.mqtt.golang@v1.4.3": {
+      "LICENSE": "e2bcf9854f46a58b6e6f014d64e102a6b4e35a87d117094903e66fb68454a3fd",
+      "NOTICE.md": "91b47f681f03af6b4b6ab9cdce0fc773e522693eca729ed9a56c6178dc1e6323",
+      "edl-v10": "83bbba033dc985487e321b6dfde111772affb73460be48726299fed3da684b1c",
+      "epl-v20": "209fe24bf55677bbf81c2b0481c1403201fab57b3b4c609971eba4ec8162b99c"
+    },
+    "github.com/fsnotify/fsnotify@v1.6.0": {
+      "LICENSE": "2dfbe6d2b5eb18b55148f3805d88648a09e0d17e38428123259afb08c8996e37"
+    },
+    "github.com/gofrs/uuid@v4.4.0+incompatible": {
+      "LICENSE": "92a328e1d5f3269b42e2ce32b4494eafdb3132f204a911c5c95cf3d8465490e4"
+    },
+    "github.com/gorilla/websocket@v1.5.3": {
+      "LICENSE": "2be1b548b0387ca8948e1bb9434e709126904d15f622cc2d0d8e7f186e4d122d"
+    },
+    "github.com/hashicorp/hcl@v1.0.0": {
+      "LICENSE": "bef1747eda88b9ed46e94830b0d978c3499dad5dfe38d364971760881901dadd"
+    },
+    "github.com/magiconair/properties@v1.8.7": {
+      "LICENSE.md": "0b3944fe6ccfdffd9b4de92a401c127d3d71d3bb91d6f793a05ba1a9ed751805"
+    },
+    "github.com/mitchellh/mapstructure@v1.5.0": {
+      "LICENSE": "22adc4abdece712a737573672f082fd61ac2b21df878efb87ffcff4354a07f26"
+    },
+    "github.com/pelletier/go-toml/v2@v2.0.8": {
+      "LICENSE": "e35cc791b3c8e48b4a42a0d2719f9cdd51677fcffab0bb5dae1e63f0a53c9ee0"
+    },
+    "github.com/sirupsen/logrus@v1.9.3": {
+      "LICENSE": "51a0c9ec7f8b7634181b8d4c03e5b5d204ac21d6e72f46c313973424664b2e6b"
+    },
+    "github.com/spf13/afero@v1.9.5": {
+      "LICENSE.txt": "5e3400b93bbb099e83e52bab885e7441750673c21f97988ca3f1240639b63283"
+    },
+    "github.com/spf13/cast@v1.5.1": {
+      "LICENSE": "feb6d17a0e7a64e5ab0f7e2b0e0ee3e69c1a6396626fd554dc0cddaa06851b44"
+    },
+    "github.com/spf13/jwalterweatherman@v1.1.0": {
+      "LICENSE": "feb6d17a0e7a64e5ab0f7e2b0e0ee3e69c1a6396626fd554dc0cddaa06851b44"
+    },
+    "github.com/spf13/pflag@v1.0.5": {
+      "LICENSE": "b8514c577c1c4b46cee454d5a882b15fa411e72c5bd7f801f241591789fce61a"
+    },
+    "github.com/spf13/viper@v1.16.0": {
+      "LICENSE": "feb6d17a0e7a64e5ab0f7e2b0e0ee3e69c1a6396626fd554dc0cddaa06851b44"
+    },
+    "github.com/subosito/gotenv@v1.4.2": {
+      "LICENSE": "1fd29c692f599736d92f7c02b7826836c0d2ccc838689b21822f4ce0253c39df"
+    },
+    "golang.org/x/net@v0.27.0": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/sync@v0.7.0": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/sys@v0.22.0": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/text@v0.16.0": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "gopkg.in/ini.v1@v1.67.0": {
+      "LICENSE": "f6918bd93ffe07f4b2c61b8287c32cb3122e08aed0be50f1c7d0eddc87877a8f"
+    },
+    "gopkg.in/yaml.v3@v3.0.1": {
+      "LICENSE": "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b",
+      "NOTICE": "f6c2dd3a67b576eafb89b80200b8b1627230bf3821a0c14cb99a22ac19107d00"
+    }
+  },
+  "platform": "linux/amd64",
+  "sdk_commit": "6dff0182e239e5dc4a010d1a781b5ba1831f1dde",
+  "sdk_tree": "079c0fc9692e5d2f7371d398f16e27ae12523d92",
+  "source_commit": "a5c8f1f49f5a2acd2a97b566e412f71ddf92fcd6",
+  "source_tree": "87175c9d2487f9944edc8f0c84ca2ca14d56a7f2",
+  "toolchain_notices": {
+    "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+    "crypto/internal/boring/LICENSE": "56210f826b8f0fbac3160dfe55c97f4019eb6cdda3963b5a0eab8a8bdb62360e",
+    "vendor/golang.org/x/crypto/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "vendor/golang.org/x/crypto/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+    "vendor/golang.org/x/net/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "vendor/golang.org/x/net/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+    "vendor/golang.org/x/sys/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "vendor/golang.org/x/sys/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+    "vendor/golang.org/x/text/LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "vendor/golang.org/x/text/PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+  }
+}

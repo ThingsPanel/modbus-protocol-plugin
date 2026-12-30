@@ -91,7 +91,7 @@ func TestDirectRejectsMalformedMBAP(t *testing.T) {
 			io.ReadFull(c, req)
 			c.Write(response)
 		}()
-		_, e = readDirect(context.Background(), httpclient.DirectDevice{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, UnitID: 1}, &tpconfig.CommandRaw{Quantity: 1})
+		_, e = readDirect(context.Background(), httpclient.DirectDevice{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, UnitID: 1}, &tpconfig.CommandRaw{FunctionCode: 3, Quantity: 1, Endianess: "BIG", DataType: "uint16", DataIdetifierListStr: "value"})
 		ln.Close()
 		if e == nil {
 			t.Fatal("malformed MBAP accepted")
